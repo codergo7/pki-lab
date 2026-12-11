@@ -1,0 +1,14 @@
+# --- Private keys and secrets: NEVER commit these ---
+*.key
+*.pass
+secrets/
+*.p12
+*.pfx
+# kubeconfig of the lab cluster (contains a client key)
+.kube/
+
+# --- Generated or downloaded ---
+bin/
+*.csr
+presentation/slidev/node_modules/
+presentation/slidev/dist/

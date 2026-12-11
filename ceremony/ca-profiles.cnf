@@ -1,0 +1,84 @@
+# CA profiles for the pki-lab ceremony (scripts/ceremony.sh).
+# One section per CA. This file IS the policy: review it before you sign.
+#
+# Notation used below:
+#   permitted;DNS:pki.lab   allows pki.lab AND every name under it (app.pki.lab, a.b.pki.lab)
+#   permitted;URI:pki.lab   allows URIs whose host is exactly pki.lab (spiffe://pki.lab/...)
+#   excluded;IP:0.0.0.0/0.0.0.0 + excluded;IP:::/::   forbids every IPv4 and IPv6 SAN
+# A constraint only restricts the name TYPES it mentions. A CA with only URI
+# constraints could still sign any DNS name, so each profile lists every type it uses.
+
+[ req ]
+distinguished_name = dn
+prompt             = no
+[ dn ]
+# filled in by -subj
+
+# ---------------------------------------------------------------- Root ----
+# Offline. Signs intermediates only. pathlen:1 = at most one CA below it.
+[ root_ca ]
+basicConstraints       = critical, CA:true, pathlen:1
+keyUsage               = critical, keyCertSign, cRLSign
+subjectKeyIdentifier   = hash
+
+# ---------------------------------------------------------------- Edge ----
+# Lives in step-ca; issues the load balancer's server certs via ACME.
+# EKU on a CA cert is not in RFC 5280, but OpenSSL, Go and browsers treat it as
+# a limit on what the leaves below may be used for ("EKU chaining").
+[ edge_ca ]
+basicConstraints       = critical, CA:true, pathlen:0
+keyUsage               = critical, digitalSignature, keyCertSign, cRLSign
+extendedKeyUsage       = serverAuth
+nameConstraints        = critical, permitted;DNS:pki.lab, excluded;IP:0.0.0.0/0.0.0.0, excluded;IP:::/::
+subjectKeyIdentifier   = hash
+authorityKeyIdentifier = keyid:always
+
+# ---------------------------------------------------------- Kubernetes ----
+# kubeadm's cluster CA (/etc/kubernetes/pki/ca.crt). Signs the apiserver serving
+# cert, kubelet and admin client certs and the CSR API. Client certs carry no SAN
+# (identity is CN/O), so the constraints only matter for the serving certs.
+# The IP ranges: 10.96.0.0/12 = service CIDR (10.96.0.1 = kubernetes svc),
+# 172.16.0.0/12 = Docker networks (node IPs), 127.0.0.0/8 and ::1 = loopback.
+[ kubernetes_ca ]
+basicConstraints       = critical, CA:true, pathlen:0
+keyUsage               = critical, digitalSignature, keyCertSign, cRLSign
+extendedKeyUsage       = serverAuth, clientAuth
+nameConstraints        = critical, @kubernetes_nc
+subjectKeyIdentifier   = hash
+authorityKeyIdentifier = keyid:always
+
+[ kubernetes_nc ]
+permitted;DNS.1 = cluster.local
+permitted;DNS.2 = kubernetes
+permitted;DNS.3 = kubernetes.default
+permitted;DNS.4 = kubernetes.default.svc
+permitted;DNS.5 = localhost
+permitted;DNS.6 = pki-lab-control-plane
+permitted;DNS.7 = pki-lab-worker
+permitted;IP.1  = 10.96.0.0/255.240.0.0
+permitted;IP.2  = 172.16.0.0/255.240.0.0
+permitted;IP.3  = 127.0.0.0/255.0.0.0
+permitted;IP.4  = ::1/ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff
+
+# ---------------------------------------------------------------- Mesh ----
+# Istio workload identities: URI SAN spiffe://pki.lab/ns/<ns>/sa/<sa>.
+# istiod also signs its own serving cert (istiod.istio-system.svc) with this CA,
+# so DNS is limited to the istio-system namespace. No IP SANs.
+[ mesh_ca ]
+basicConstraints       = critical, CA:true, pathlen:0
+keyUsage               = critical, digitalSignature, keyCertSign, cRLSign
+extendedKeyUsage       = serverAuth, clientAuth
+nameConstraints        = critical, permitted;URI:pki.lab, permitted;DNS:istio-system.svc, excluded;IP:0.0.0.0/0.0.0.0, excluded;IP:::/::
+subjectKeyIdentifier   = hash
+authorityKeyIdentifier = keyid:always
+
+# ------------------------------------------------------------ Internal ----
+# cert-manager CA issuer: gateway server cert, LB->gateway client cert,
+# out-of-mesh workloads (*.svc.cluster.local) and ext.pki.lab.
+[ internal_ca ]
+basicConstraints       = critical, CA:true, pathlen:0
+keyUsage               = critical, digitalSignature, keyCertSign, cRLSign
+extendedKeyUsage       = serverAuth, clientAuth
+nameConstraints        = critical, permitted;DNS:pki.lab, permitted;DNS:cluster.local, excluded;IP:0.0.0.0/0.0.0.0, excluded;IP:::/::
+subjectKeyIdentifier   = hash
+authorityKeyIdentifier = keyid:always

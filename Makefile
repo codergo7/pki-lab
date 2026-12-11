@@ -25,7 +25,7 @@ DOMAIN     ?= pki.lab
 export KUBECONFIG := $(CURDIR)/.kube/config
 export PATH := $(CURDIR)/bin:$(PATH)
 
-.PHONY: help tools up down clean clean-pki ceremony show-pki versions cluster cluster-delete demo-k8s-pki ceremony-auto tools-edge edge demo-edge vm-shell
+.PHONY: help tools up down clean clean-pki ceremony show-pki versions cluster cluster-delete demo-k8s-pki ceremony-auto tools-edge edge demo-edge vm-shell certmanager demo-certmanager
 
 help:
 	@echo "PKI lab targets"
@@ -51,6 +51,10 @@ help:
 	@echo "  make edge          Create/update VM pki-lb, containers pki-dns + pki-ca, first ACME order (AUTO=1)"
 	@echo "  make demo-edge     Client -> LB demo: chain, SANs, EKU, live renewal without a dropped request"
 	@echo "  make vm-shell      Shell on the LB VM"
+	@echo
+	@echo "Phase 4: cert-manager + trust-manager"
+	@echo "  make certmanager   Install cert-manager + trust-manager, Internal CA ClusterIssuer, Bundle, gateway cert (AUTO=1)"
+	@echo "  make demo-certmanager  Defaults, Ready-but-invalid, renewal with key rotation, trust bundles in pods"
 	@echo
 	@echo "Keys: pki/<ca>/<ca>.key (gitignored), passphrases: secrets/ (gitignored)"
 
@@ -105,6 +109,14 @@ edge: tools-edge
 demo-edge:
 	./scripts/demo-edge.sh
 
+CM_ENV = CERT_MANAGER_VERSION=$(CERT_MANAGER_VERSION) TRUST_MANAGER_VERSION=$(TRUST_MANAGER_VERSION)
+
+certmanager:
+	$(CM_ENV) ./scripts/certmanager.sh
+
+demo-certmanager:
+	./scripts/demo-certmanager.sh
+
 vm-shell:
 	multipass shell pki-lb
 
@@ -113,6 +125,7 @@ up: tools tools-edge
 	AUTO=1 ./scripts/ceremony.sh
 	AUTO=1 $(EDGE_ENV) ./scripts/edge.sh
 	AUTO=1 K8S_NODE_IMAGE='$(K8S_NODE_IMAGE)' ./scripts/cluster.sh
+	AUTO=1 $(CM_ENV) ./scripts/certmanager.sh
 
 # down: stop everything, keep state (PKI, VM disk, step-ca DB). clean: also delete the VM and build/.
 down: cluster-delete

@@ -9,7 +9,7 @@ Every demo script has numbered steps, a "Why:" line per step and PASS/FAIL check
 
 ```bash
 make help        # all targets
-make up          # build what exists so far (about 1 minute once images are cached)
+make up          # build what exists so far (about 2 minutes once images are cached)
 make down        # stop: cluster deleted, VM and containers stopped, PKI kept
 ```
 
@@ -21,8 +21,8 @@ make down        # stop: cluster deleted, VM and containers stopped, PKI kept
 | 1 | Root + intermediates ceremony, name constraints, EKU, pathlen | [doc/01-hierarchy-and-ceremony.md](doc/01-hierarchy-and-ceremony.md) | `make ceremony` | done |
 | 2 | kind with our Kubernetes CA; Kubernetes' own PKI (4 trust domains, CSR API, no revocation) | [doc/02-kubernetes-pki.md](doc/02-kubernetes-pki.md) | `make cluster`, `make demo-k8s-pki` | done |
 | 3 | The edge: DNS + step-ca + LB VM (HAProxy) + ACME (lego), live renewal; Let's Encrypt differences | [doc/03-edge-and-acme.md](doc/03-edge-and-acme.md) | `make edge`, `make demo-edge` | done |
-| 4 | cert-manager + trust-manager; gateway certificate | – | – | next |
-| 5 | Istio: plug-in CA, STRICT mTLS, then istio-csr | – | – | |
+| 4 | cert-manager + trust-manager: Internal CA issuer, Bundles, gateway certificate, defaults and pitfalls | [doc/04-cert-manager-and-trust.md](doc/04-cert-manager-and-trust.md) | `make certmanager`, `make demo-certmanager` | done |
+| 5 | Istio: plug-in CA, STRICT mTLS, then istio-csr | – | – | next |
 | 6 | LB → gateway mTLS; out-of-mesh and external flows | – | – | |
 | 7 | Lifecycle and failure gallery | – | – | |
 | 8 | Slides | – | – | |

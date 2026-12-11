@@ -1,0 +1,32 @@
+# The Istio ingress gateway's server certificate (gw.pki.lab), from the Internal CA.
+# Istio reads it in phase 5/6 through credentialName: gw-pki-lab-tls (same namespace as the gateway).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: istio-system
+  labels:
+    pki-lab.io/trust: enabled
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: gw-pki-lab
+  namespace: istio-system
+spec:
+  secretName: gw-pki-lab-tls
+  # No commonName: clients check the SAN only
+  dnsNames:
+    - gw.pki.lab
+  # Without "usages" cert-manager writes NO extendedKeyUsage at all (= any purpose). Be explicit.
+  usages:
+    - digital signature
+    - server auth
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Always   # a new key at every renewal
+  duration: 24h
+  renewBefore: 8h
+  issuerRef:
+    name: internal-ca
+    kind: ClusterIssuer

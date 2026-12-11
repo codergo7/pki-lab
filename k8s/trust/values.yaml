@@ -1,0 +1,10 @@
+# trust-manager Helm values for the PKI lab (chart oci://quay.io/jetstack/charts/trust-manager)
+app:
+  trust:
+    # trust-manager may READ Secrets in its trust namespace (they can be Bundle sources).
+    # The default is "cert-manager", which also holds the Internal CA key (Secret internal-ca).
+    # A separate namespace keeps the CA key out of trust-manager's reach.
+    namespace: pki-trust
+# No public CA bundle: this lab trusts only its own root ("useDefaultCAs" is then unavailable).
+defaultPackage:
+  enabled: false

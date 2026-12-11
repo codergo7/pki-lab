@@ -1,0 +1,8 @@
+# cert-manager Helm values for the PKI lab (chart oci://quay.io/jetstack/charts/cert-manager)
+crds:
+  enabled: true
+  keep: true
+# One replica each is enough for a lab
+replicaCount: 1
+prometheus:
+  enabled: false

@@ -1,0 +1,14 @@
+# The Internal intermediate as a cert-manager ClusterIssuer (type CA).
+#
+# The Secret cert-manager/internal-ca is NOT in git: scripts/certmanager.sh creates it from
+#   tls.crt = pki/internal/internal.crt   (the intermediate; it is appended to every leaf's tls.crt)
+#   tls.key = pki/internal/internal.key   (the CA key: whoever reads this Secret can mint certificates)
+#   ca.crt  = pki/root/root.crt           (copied into every issued Secret as ca.crt)
+# A ClusterIssuer reads its Secret from the "cluster resource namespace" (cert-manager).
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: internal-ca
+spec:
+  ca:
+    secretName: internal-ca

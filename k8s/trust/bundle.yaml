@@ -1,0 +1,23 @@
+# trust-manager: distribute OUR root to every namespace that asks for it.
+#
+# Source: ConfigMap pki-lab-root in the trust namespace (cert-manager), created by
+# scripts/certmanager.sh from pki/root/root.crt. Only the ROOT goes in a trust bundle:
+# servers send their intermediates themselves.
+# Target: a ConfigMap "pki-lab-roots" (key root.crt) in every namespace labelled
+#   pki-lab.io/trust=enabled
+# Root rotation (phase 7) = add a second source here; every target gets both roots.
+apiVersion: trust.cert-manager.io/v1alpha1
+kind: Bundle
+metadata:
+  name: pki-lab-roots
+spec:
+  sources:
+    - configMap:
+        name: pki-lab-root
+        key: root.crt
+  target:
+    configMap:
+      key: root.crt
+    namespaceSelector:
+      matchLabels:
+        pki-lab.io/trust: enabled

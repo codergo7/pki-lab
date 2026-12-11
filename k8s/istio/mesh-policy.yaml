@@ -1,0 +1,41 @@
+# Mesh-wide STRICT mTLS: every sidecar only accepts mutual TLS with a mesh certificate.
+# (A PeerAuthentication in the root namespace istio-system applies to the whole mesh.)
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: default
+  namespace: istio-system
+spec:
+  mtls:
+    mode: STRICT
+---
+# Gateway, phase 5: TLS termination with the cert-manager certificate gw.pki.lab (SIMPLE).
+# Phase 6 changes this to MUTUAL (the LB must present a client certificate).
+apiVersion: networking.istio.io/v1
+kind: Gateway
+metadata:
+  name: pki-gw
+  namespace: istio-system
+spec:
+  selector:
+    istio: ingressgateway
+  servers:
+    - port: {number: 443, name: https, protocol: HTTPS}
+      hosts: [gw.pki.lab]
+      tls:
+        mode: SIMPLE
+        credentialName: gw-pki-lab-tls
+---
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  name: web
+  namespace: app
+spec:
+  hosts: [gw.pki.lab]
+  gateways: [istio-system/pki-gw]
+  http:
+    - route:
+        - destination:
+            host: web.app.svc.cluster.local
+            port: {number: 8080}

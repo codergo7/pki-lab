@@ -25,7 +25,7 @@ DOMAIN     ?= pki.lab
 export KUBECONFIG := $(CURDIR)/.kube/config
 export PATH := $(CURDIR)/bin:$(PATH)
 
-.PHONY: help tools up down clean clean-pki ceremony show-pki versions cluster cluster-delete demo-k8s-pki ceremony-auto tools-edge edge demo-edge vm-shell certmanager demo-certmanager
+.PHONY: help tools up down clean clean-pki ceremony show-pki versions cluster cluster-delete demo-k8s-pki ceremony-auto tools-edge edge demo-edge vm-shell certmanager demo-certmanager tools-istio istio istio-csr demo-mesh
 
 help:
 	@echo "PKI lab targets"
@@ -55,6 +55,12 @@ help:
 	@echo "Phase 4: cert-manager + trust-manager"
 	@echo "  make certmanager   Install cert-manager + trust-manager, Internal CA ClusterIssuer, Bundle, gateway cert (AUTO=1)"
 	@echo "  make demo-certmanager  Defaults, Ready-but-invalid, renewal with key rotation, trust bundles in pods"
+	@echo
+	@echo "Phase 5: Istio with our Mesh CA"
+	@echo "  make tools-istio   Download pinned istioctl into bin/"
+	@echo "  make istio         5A: plug-in CA (cacerts), STRICT mTLS, apps, gateway SIMPLE (also rolls back from istio-csr)"
+	@echo "  make istio-csr     5B: migrate to cert-manager istio-csr under traffic; istiod holds no CA key"
+	@echo "  make demo-mesh     SPIFFE IDs, proxy-config secret, chain to our root, STRICT, gateway -> app identities"
 	@echo
 	@echo "Keys: pki/<ca>/<ca>.key (gitignored), passphrases: secrets/ (gitignored)"
 
@@ -117,15 +123,35 @@ certmanager:
 demo-certmanager:
 	./scripts/demo-certmanager.sh
 
+ISTIO_ENV = ISTIO_VERSION=$(ISTIO_VERSION) ISTIO_CSR_VERSION=$(ISTIO_CSR_VERSION)
+
+tools-istio: bin/istioctl
+
+bin/istioctl:
+	@mkdir -p build/dl bin
+	curl -fsSL -o build/dl/istioctl.tgz https://github.com/istio/istio/releases/download/$(ISTIO_VERSION)/istioctl-$(ISTIO_VERSION)-linux-amd64.tar.gz
+	tar -xzf build/dl/istioctl.tgz -C build/dl istioctl && cp build/dl/istioctl bin/istioctl
+
+istio: tools-istio
+	MODE=plugin $(ISTIO_ENV) ./scripts/istio.sh
+
+istio-csr: tools-istio
+	MODE=csr $(ISTIO_ENV) ./scripts/istio.sh
+
+demo-mesh:
+	./scripts/demo-mesh.sh
+
 vm-shell:
 	multipass shell pki-lb
 
 # Order: the edge first (it creates the VM, so the bridge IP is known), then the cluster binds the gateway to it
-up: tools tools-edge
+up: tools tools-edge tools-istio
 	AUTO=1 ./scripts/ceremony.sh
 	AUTO=1 $(EDGE_ENV) ./scripts/edge.sh
 	AUTO=1 K8S_NODE_IMAGE='$(K8S_NODE_IMAGE)' ./scripts/cluster.sh
 	AUTO=1 $(CM_ENV) ./scripts/certmanager.sh
+	AUTO=1 MODE=plugin $(ISTIO_ENV) ./scripts/istio.sh
+	AUTO=1 MODE=csr $(ISTIO_ENV) ./scripts/istio.sh
 
 # down: stop everything, keep state (PKI, VM disk, step-ca DB). clean: also delete the VM and build/.
 down: cluster-delete

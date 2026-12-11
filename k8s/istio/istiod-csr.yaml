@@ -1,0 +1,19 @@
+# istiod Helm values, phase 5B: istio-csr signs, istiod holds NO CA key.
+#   ENABLE_CA_SERVER=false   istiod no longer answers certificate requests (and ignores cacerts)
+#   caAddress                sidecars send their CSRs to istio-csr instead
+# istiod's own serving cert comes from istio-csr too (Secret istio-system/istiod-tls); the
+# istiod chart mounts it automatically (optional volume "istio-csr-dns-cert").
+meshConfig:
+  trustDomain: pki.lab
+global:
+  # istio-csr runs in istio-system, NOT cert-manager: its serving cert is signed by the Mesh CA,
+  # whose name constraints only allow DNS names under istio-system.svc (doc/05).
+  caAddress: cert-manager-istio-csr.istio-system.svc:443
+  proxy:
+    resources:
+      requests: {cpu: 10m, memory: 40Mi}
+pilot:
+  env:
+    ENABLE_CA_SERVER: "false"
+  resources:
+    requests: {cpu: 50m, memory: 256Mi}

@@ -1,0 +1,16 @@
+# Istio ingress gateway (chart istio/gateway), release "istio-ingressgateway" in istio-system,
+# so it can read the cert-manager Secret gw-pki-lab-tls (credentialName works per namespace).
+# NodePort 30443 is published by kind on <bridge-ip>:443 (kind/pki-lab.yaml.tpl), so the LB VM
+# reaches the gateway at gw.pki.lab:443.
+service:
+  type: NodePort
+  ports:
+    - name: status-port
+      port: 15021
+      targetPort: 15021
+    - name: https
+      port: 443
+      targetPort: 443
+      nodePort: 30443
+resources:
+  requests: {cpu: 10m, memory: 64Mi}

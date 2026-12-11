@@ -1,0 +1,17 @@
+# istiod Helm values, phase 5A: plug-in CA.
+# istiod finds the Secret istio-system/cacerts (created by scripts/istio.sh) and signs every
+# workload certificate with OUR Mesh CA G1 instead of a self-signed root it would generate.
+#   ca-cert.pem    = pki/mesh/mesh.crt           (the signing CA)
+#   ca-key.pem     = pki/mesh/mesh.key           (istiod holds the CA key!)
+#   root-cert.pem  = pki/root/root.crt           (the mesh trust anchor, published as istio-ca-root-cert)
+#   cert-chain.pem = mesh.crt + root.crt         (sent with every workload cert)
+meshConfig:
+  # SPIFFE IDs become spiffe://pki.lab/ns/<namespace>/sa/<serviceaccount>
+  trustDomain: pki.lab
+global:
+  proxy:
+    resources:
+      requests: {cpu: 10m, memory: 40Mi}
+pilot:
+  resources:
+    requests: {cpu: 50m, memory: 256Mi}

@@ -1,0 +1,27 @@
+# cert-manager istio-csr Helm values (phase 5B). Installed in istio-system (see istiod-csr.yaml).
+app:
+  certmanager:
+    # CertificateRequests for workloads are created here, signed by the ClusterIssuer mesh-ca
+    namespace: istio-system
+    issuer:
+      name: mesh-ca
+      kind: ClusterIssuer
+      group: cert-manager.io
+  tls:
+    trustDomain: pki.lab
+    # Pin the root instead of trusting whatever the issuer returns (the istio-csr docs warn
+    # about "signer hijacking"). Mounted from Secret istio-system/istio-root-ca.
+    rootCAFile: /var/run/secrets/istio-csr/ca.pem
+    certificateDNSNames:
+      - cert-manager-istio-csr.istio-system.svc
+    istiodPrivateKeyAlgorithm: ECDSA
+    istiodPrivateKeySize: 256
+  istio:
+    namespace: istio-system
+volumes:
+  - name: root-ca
+    secret:
+      secretName: istio-root-ca
+volumeMounts:
+  - name: root-ca
+    mountPath: /var/run/secrets/istio-csr

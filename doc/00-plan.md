@@ -65,7 +65,11 @@ Names (all in the zone `pki.lab`, served by `pki-dns`):
 
 > **Update (phase 2):** the cluster no longer uses the shared Docker network `kind`. It runs on its own network
 > `pki-lab` with the fixed subnet `172.30.0.0/24`, so the Kubernetes CA's name constraints match the node IPs.
-> See doc/02. `pki-dns` and `pki-ca` will join this network with fixed addresses.
+> See doc/02. `pki-dns` (172.30.0.53) and `pki-ca` (172.30.0.9) are on this network too.
+>
+> **Update (phase 3):** VM image is Ubuntu **26.04** (the HAProxy 3.4 PPA builds only for it). multipass 1.17
+> uses zone bridges (`mpqemubrzone1`, 10.97.0.1). Lab DNS listens on the bridge at **:1053** (53 = multipass dnsmasq,
+> 5353 = mDNS). Edge leaf lifetime is **10 min** (`EDGE_CERT_DURATION`). See doc/03.
 
 A real VM lives on its own bridge (multipass: `mpqemubr0`, 10.x). The kind nodes live on the
 Docker network `kind` (172.18.x). **Docker's iptables rules drop traffic that is forwarded from

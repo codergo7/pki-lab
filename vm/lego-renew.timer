@@ -1,0 +1,10 @@
+[Unit]
+Description=Check the edge certificate every minute (short-lived certs need frequent checks)
+
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec=60s
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

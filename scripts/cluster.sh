@@ -13,7 +13,11 @@ set -uo pipefail
 CLUSTER="${CLUSTER:-pki-lab}"
 NETWORK="${NETWORK:-pki-lab}"
 SUBNET="${SUBNET:-172.30.0.0/24}"
-GATEWAY_LISTEN="${GATEWAY_LISTEN:-127.0.0.1}"
+# The gateway NodePort is published on the host's multipass bridge IP, so the LB VM can reach it.
+# Known after 'make edge' (build/edge.env); before that, loopback only.
+[[ -f "$LAB_ROOT/build/edge.env" ]] && . "$LAB_ROOT/build/edge.env"
+GATEWAY_LISTEN="${GATEWAY_LISTEN:-${BRIDGE_IP:-127.0.0.1}}"
+DNS_IP=172.30.0.53
 K8S_NODE_IMAGE="${K8S_NODE_IMAGE:?set by the Makefile}"
 export KUBECONFIG="$LAB_ROOT/.kube/config"
 CP="$CLUSTER-control-plane"
@@ -61,6 +65,11 @@ mkdir -p "$LAB_ROOT/build" "$LAB_ROOT/.kube"
 LAB_ROOT="$LAB_ROOT" K8S_NODE_IMAGE="$K8S_NODE_IMAGE" GATEWAY_LISTEN="$GATEWAY_LISTEN" \
   envsubst < "$LAB_ROOT/kind/pki-lab.yaml.tpl" > "$LAB_ROOT/build/kind-$CLUSTER.yaml"
 if kind get clusters 2>/dev/null | grep -qx "$CLUSTER"; then
+  have="$(docker port "$CP" 30443/tcp 2>/dev/null | head -1)"
+  if [[ "$have" != "$GATEWAY_LISTEN:443" ]]; then
+    echo "  ${YELLOW}The cluster publishes the gateway on '${have:-nothing}', wanted $GATEWAY_LISTEN:443.${R}"
+    echo "  ${YELLOW}kind cannot change port mappings of a running cluster: 'make cluster-delete && make cluster'.${R}"
+  fi
   info "cluster exists, keeping it"
   kind export kubeconfig --name "$CLUSTER" --kubeconfig "$KUBECONFIG" >/dev/null 2>&1
 else
@@ -89,5 +98,28 @@ expect_ok "apiserver cert chains to OUR root (Go, as kubectl does)" \
   x509check -roots "$ROOT_CRT" -inter "$K8S_CRT" -usage server "$WORK/apiserver.crt"
 info "node IP: $(docker inspect "$CP" -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}')"
 expect_ok "kubectl talks to the apiserver over verified TLS" kubectl get --raw /readyz
+
+
+# ---------------------------------------------------------------------------
+step "Cluster DNS: forward pki.lab to the lab DNS ($DNS_IP)" \
+  "Pods must resolve ext.pki.lab (phase 6) and ca.pki.lab like the VM does."
+why "a pod verifies a server name too; without the lab zone, names of services outside the cluster do not resolve."
+docker inspect pki-dns >/dev/null 2>&1 || info "${YELLOW}pki-dns is not running yet ('make edge'); the forward will work once it is${R}"
+if ! kubectl -n kube-system get configmap coredns -o jsonpath='{.data.Corefile}' | grep -q '^pki.lab:53'; then
+  kubectl -n kube-system get configmap coredns -o jsonpath='{.data.Corefile}' > "$WORK/Corefile"
+  printf '\npki.lab:53 {\n    errors\n    cache 30\n    forward . %s\n}\n' "$DNS_IP" >> "$WORK/Corefile"
+  kubectl -n kube-system create configmap coredns --from-file=Corefile="$WORK/Corefile" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+  kubectl -n kube-system rollout restart deployment coredns >/dev/null
+  kubectl -n kube-system rollout status deployment coredns --timeout=90s >/dev/null
+fi
+ok=0; kubectl -n kube-system get configmap coredns -o jsonpath='{.data.Corefile}' | grep -q '^pki.lab:53' && ok=1
+check "$ok" "cluster CoreDNS has a pki.lab block forwarding to $DNS_IP"
+if docker inspect pki-dns >/dev/null 2>&1; then
+  ip="$(kubectl run dnsprobe --rm -i --restart=Never --quiet --image=busybox:1.37 -- nslookup app.pki.lab 2>/dev/null | awk '/^Address/ && $2 !~ /#53$/ {print $2}' | tail -1)"
+  ok=0; [[ -n "$ip" && "$ip" == "${VM_IP:-none}" ]] && ok=1
+  check "$ok" "a pod resolves app.pki.lab -> ${ip:-nothing} (the LB VM)"
+fi
+ok=0; [[ "$(docker port "$CP" 30443/tcp 2>/dev/null | head -1)" == "$GATEWAY_LISTEN:443" ]] && ok=1
+check "$ok" "gateway NodePort 30443 published on $GATEWAY_LISTEN:443 (reachable from the LB VM)"
 
 summary

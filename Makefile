@@ -17,19 +17,21 @@ HAPROXY_BRANCH              ?= 3.4
 LEGO_VERSION                ?= v5.10.0
 COREDNS_VERSION             ?= 1.15.0
 CLOUD_PROVIDER_KIND_VERSION ?= v0.12.0
+# Edge certificates (ACME): short so renewal is visible in a demo; lego renews at ~half the lifetime
+EDGE_CERT_DURATION          ?= 10m
 
 CLUSTER    ?= pki-lab
 DOMAIN     ?= pki.lab
 export KUBECONFIG := $(CURDIR)/.kube/config
 export PATH := $(CURDIR)/bin:$(PATH)
 
-.PHONY: help tools up down clean clean-pki ceremony show-pki versions cluster cluster-delete demo-k8s-pki ceremony-auto
+.PHONY: help tools up down clean clean-pki ceremony show-pki versions cluster cluster-delete demo-k8s-pki ceremony-auto tools-edge edge demo-edge vm-shell
 
 help:
 	@echo "PKI lab targets"
 	@echo "  make up            Build everything that exists so far (ceremony + cluster)"
-	@echo "  make down          Delete the lab cluster, keep the PKI"
-	@echo "  make clean         Remove built tools in bin/, keep keys and certificates"
+	@echo "  make down          Delete the cluster, stop the VM and the containers; keep the PKI and the VM"
+	@echo "  make clean         down + delete the VM, the lab network, build/ and bin/; keep keys and certificates"
 	@echo "  make clean-pki CONFIRM=yes   DELETE all CA keys and certs (a new root next time)"
 	@echo
 	@echo "Phase 1: root + intermediates"
@@ -43,6 +45,12 @@ help:
 	@echo "  make cluster       Create kind cluster $(CLUSTER) on Docker network pki-lab (172.30.0.0/24)"
 	@echo "  make demo-k8s-pki  Explore Kubernetes' own PKI: 4 trust domains, kubelet, CSR API (AUTO=1: no pauses)"
 	@echo "  make cluster-delete  Delete the $(CLUSTER) cluster only (keeps the PKI)"
+	@echo
+	@echo "Phase 3: the edge (DNS + step-ca + LB VM + ACME)"
+	@echo "  make tools-edge    Download pinned step CLI and lego into bin/"
+	@echo "  make edge          Create/update VM pki-lb, containers pki-dns + pki-ca, first ACME order (AUTO=1)"
+	@echo "  make demo-edge     Client -> LB demo: chain, SANs, EKU, live renewal without a dropped request"
+	@echo "  make vm-shell      Shell on the LB VM"
 	@echo
 	@echo "Keys: pki/<ca>/<ca>.key (gitignored), passphrases: secrets/ (gitignored)"
 
@@ -77,14 +85,44 @@ demo-k8s-pki:
 cluster-delete:
 	kind delete cluster --name $(CLUSTER) --kubeconfig $(KUBECONFIG)
 
-up: tools
+EDGE_ENV = COREDNS_VERSION=$(COREDNS_VERSION) STEP_CA_VERSION=$(STEP_CA_VERSION) HAPROXY_BRANCH=$(HAPROXY_BRANCH) EDGE_CERT_DURATION=$(EDGE_CERT_DURATION)
+
+tools-edge: bin/step bin/lego
+
+bin/step:
+	@mkdir -p build/dl bin
+	curl -fsSL -o build/dl/step.tgz https://github.com/smallstep/cli/releases/download/v$(STEP_CLI_VERSION)/step_linux_$(STEP_CLI_VERSION)_amd64.tar.gz
+	tar -xzf build/dl/step.tgz -C build/dl && cp build/dl/step_$(STEP_CLI_VERSION)/bin/step bin/step
+
+bin/lego:
+	@mkdir -p build/dl bin
+	curl -fsSL -o build/dl/lego.tgz https://github.com/go-acme/lego/releases/download/$(LEGO_VERSION)/lego_$(LEGO_VERSION)_linux_amd64.tar.gz
+	tar -xzf build/dl/lego.tgz -C build/dl lego && cp build/dl/lego bin/lego
+
+edge: tools-edge
+	$(EDGE_ENV) ./scripts/edge.sh
+
+demo-edge:
+	./scripts/demo-edge.sh
+
+vm-shell:
+	multipass shell pki-lb
+
+# Order: the edge first (it creates the VM, so the bridge IP is known), then the cluster binds the gateway to it
+up: tools tools-edge
 	AUTO=1 ./scripts/ceremony.sh
+	AUTO=1 $(EDGE_ENV) ./scripts/edge.sh
 	AUTO=1 K8S_NODE_IMAGE='$(K8S_NODE_IMAGE)' ./scripts/cluster.sh
 
+# down: stop everything, keep state (PKI, VM disk, step-ca DB). clean: also delete the VM and build/.
 down: cluster-delete
+	-docker rm -f pki-ca pki-dns
+	-timeout 300 multipass stop pki-lb
 
-clean:
-	rm -f bin/x509check
+clean: down
+	-timeout 300 multipass delete --purge pki-lb
+	-docker network rm pki-lab
+	rm -rf ./build ./bin
 
 clean-pki:
 	@[ "$(CONFIRM)" = yes ] || { echo "This deletes every CA key. Run: make clean-pki CONFIRM=yes"; exit 1; }

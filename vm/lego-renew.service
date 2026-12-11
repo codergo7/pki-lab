@@ -1,0 +1,13 @@
+[Unit]
+Description=lego: obtain or renew the edge certificate from step-ca (ACME http-01)
+After=network-online.target haproxy.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/lego/lego.env
+# "run" obtains the certificate the first time and renews it when due:
+# lego decides dynamically (about half the lifetime left for short-lived certs).
+ExecStart=/usr/local/bin/lego run \
+    --no-random-sleep \
+    --deploy-hook /usr/local/bin/lego-deploy-haproxy

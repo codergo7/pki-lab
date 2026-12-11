@@ -1,0 +1,18 @@
+# CoreDNS for the lab domain. Runs as container pki-dns on the Docker network pki-lab
+# (172.30.0.53). The VM reaches it on <bridge-ip>:1053 (53 on the bridge is multipass's
+# dnsmasq, 5353 is mDNS), the kind cluster forwards "pki.lab" to 172.30.0.53.
+pki.lab:53 {
+    # The zone is rendered by scripts/edge.sh into build/dns/db.pki.lab; re-read every 5s
+    file /etc/coredns/db.pki.lab {
+        reload 5s
+    }
+    log
+    errors
+}
+
+# Everything else: ask Docker's resolver (and so the host's).
+.:53 {
+    forward . /etc/resolv.conf
+    cache 30
+    errors
+}

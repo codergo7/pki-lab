@@ -25,11 +25,11 @@ DOMAIN     ?= pki.lab
 export KUBECONFIG := $(CURDIR)/.kube/config
 export PATH := $(CURDIR)/bin:$(PATH)
 
-.PHONY: help tools up down clean clean-pki ceremony show-pki versions cluster cluster-delete demo-k8s-pki ceremony-auto tools-edge edge demo-edge vm-shell certmanager demo-certmanager tools-istio istio istio-csr demo-mesh
+.PHONY: help tools up down clean clean-pki ceremony show-pki versions cluster cluster-delete demo-k8s-pki ceremony-auto tools-edge edge demo-edge vm-shell certmanager demo-certmanager tools-istio istio istio-csr demo-mesh flows demo-flows demo-lifecycle demo-failures slides slides-build slides-check
 
 help:
 	@echo "PKI lab targets"
-	@echo "  make up            Build everything that exists so far (ceremony + cluster)"
+	@echo "  make up            Build the whole lab: ceremony, edge, cluster, cert-manager, Istio (5A then 5B), flows (~10 min)"
 	@echo "  make down          Delete the cluster, stop the VM and the containers; keep the PKI and the VM"
 	@echo "  make clean         down + delete the VM, the lab network, build/ and bin/; keep keys and certificates"
 	@echo "  make clean-pki CONFIRM=yes   DELETE all CA keys and certs (a new root next time)"
@@ -61,6 +61,20 @@ help:
 	@echo "  make istio         5A: plug-in CA (cacerts), STRICT mTLS, apps, gateway SIMPLE (also rolls back from istio-csr)"
 	@echo "  make istio-csr     5B: migrate to cert-manager istio-csr under traffic; istiod holds no CA key"
 	@echo "  make demo-mesh     SPIFFE IDs, proxy-config secret, chain to our root, STRICT, gateway -> app identities"
+	@echo
+	@echo "Phase 6: crossing boundaries"
+	@echo "  make flows         LB -> gateway mTLS (MUTUAL) + passthrough, out-of-mesh pod via gateway, mesh -> external (TLS origination)"
+	@echo "  make demo-flows    the flows and their failures: missing/wrong client cert, client CA scope, PERMISSIVE, egress"
+	@echo
+	@echo "Phase 7: lifecycle and failure gallery"
+	@echo "  make demo-lifecycle  renewals (ACME, cert-manager, Istio), revoke via step-ca + CRL, narrow the mesh anchor,"
+	@echo "                       rotate Mesh CA G1 -> G2 -> G1 with traffic running (about 5 min; ROTATE_BACK=0 stays on G2)"
+	@echo "  make demo-failures   expired, wrong SAN, missing intermediate, untrusted root, wrong EKU, clock skew, no client cert"
+	@echo
+	@echo "Phase 8: the talk (presentation/slidev)"
+	@echo "  make slides        Presenter mode on http://localhost:3030 (npm ci on first use)"
+	@echo "  make slides-build  Static build into presentation/slidev/dist"
+	@echo "  make slides-check  Screenshot every slide at every click (Playwright) and report layout problems"
 	@echo
 	@echo "Keys: pki/<ca>/<ca>.key (gitignored), passphrases: secrets/ (gitignored)"
 
@@ -141,6 +155,18 @@ istio-csr: tools-istio
 demo-mesh:
 	./scripts/demo-mesh.sh
 
+flows:
+	./scripts/flows.sh
+
+demo-flows:
+	./scripts/demo-flows.sh
+
+demo-lifecycle:
+	./scripts/demo-lifecycle.sh
+
+demo-failures:
+	./scripts/demo-failures.sh
+
 vm-shell:
 	multipass shell pki-lb
 
@@ -152,6 +178,7 @@ up: tools tools-edge tools-istio
 	AUTO=1 $(CM_ENV) ./scripts/certmanager.sh
 	AUTO=1 MODE=plugin $(ISTIO_ENV) ./scripts/istio.sh
 	AUTO=1 MODE=csr $(ISTIO_ENV) ./scripts/istio.sh
+	AUTO=1 ./scripts/flows.sh
 
 # down: stop everything, keep state (PKI, VM disk, step-ca DB). clean: also delete the VM and build/.
 down: cluster-delete
@@ -166,3 +193,17 @@ clean: down
 clean-pki:
 	@[ "$(CONFIRM)" = yes ] || { echo "This deletes every CA key. Run: make clean-pki CONFIRM=yes"; exit 1; }
 	rm -rf ./pki ./secrets
+
+# ---- Phase 8: the talk -------------------------------------------------------
+SLIDES := presentation/slidev
+$(SLIDES)/node_modules:
+	cd $(SLIDES) && npm ci
+
+slides: $(SLIDES)/node_modules
+	cd $(SLIDES) && npx slidev --open
+
+slides-build: $(SLIDES)/node_modules
+	cd $(SLIDES) && npx slidev build
+
+slides-check: $(SLIDES)/node_modules
+	./scripts/slides-check.sh

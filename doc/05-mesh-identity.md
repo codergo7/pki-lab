@@ -97,7 +97,7 @@ Rolling back (`make istio`) is the same in reverse: uninstall istio-csr, recreat
    name constraints only list DNS names. With no URI subtree, URIs are not constrained at all. A cert-manager Certificate from
    ClusterIssuer `internal-ca` with `uris: [spiffe://pki.lab/ns/app/sa/client]` gave a pod **outside the mesh** HTTP 200
    through STRICT, and `web` saw it as `app/client`. The same is true for the Edge and Kubernetes CAs.
-   Fixes, for phase 7:
+   Fixes (the first one is applied and measured in phase 7, [doc 07](07-lifecycle-and-failures.md#fixing-the-phase-5-finding-a-narrow-mesh-anchor)):
    - give Istio the **Mesh CA as its only anchor** (`root-cert.pem = mesh.crt`). This is the narrowest-anchor rule from doc 01.
      The cost: rotating the Mesh CA becomes a trust-anchor rotation;
    - or add `excluded URI:pki.lab` (the URI host) to the name constraints of the other three intermediates.
@@ -118,6 +118,7 @@ Rolling back (`make istio`) is the same in reverse: uninstall istio-csr, recreat
 
 | Symptom | Cause | Fix |
 | --- | --- | --- |
+| `s_client` sometimes shows no `certificate required` alert (1 run in many) | TLS 1.3 sends the alert after the handshake; `s_client` quits when its stdin ends, sometimes before the alert arrives | `-ign_eof` (or `-quiet`): wait until the server closes |
 | `helm repo add https://istio-release.storage.googleapis.com/charts` → 403 | The old GCS repo is closed | `--repo https://blob.istio.io/istio-release/charts` |
 | Envoy sends 4 certs, root twice | Root in both `cert-chain.pem` and `root-cert.pem` | `cert-chain.pem` = intermediate only |
 | Sidecar check finds no `istio-proxy` container | Native sidecars: it is an init container | Look in `initContainers` with `restartPolicy: Always` |

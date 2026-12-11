@@ -16,7 +16,7 @@ EDGE_CRT="$LAB_ROOT/pki/edge/edge.crt"
 FORCE_RENEW="${FORCE_RENEW:-0}"
 [[ -f "$LAB_ROOT/build/edge.env" ]] || die "run 'make edge' first"
 . "$LAB_ROOT/build/edge.env"
-URL=https://app.pki.lab/
+URL=https://app.pki.lab/lb   # answered by HAProxy itself (the rest of app.pki.lab goes to the cluster, phase 6)
 RES=(--resolve "app.pki.lab:443:$VM_IP" --resolve "pt.pki.lab:443:$VM_IP" --resolve "lb.pki.lab:443:$VM_IP")
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/pki-demo-edge.XXXXXX")"
@@ -56,13 +56,12 @@ ok=0; cmp -s <(openssl x509 -in "$WORK/served-2.pem" -outform der) <(openssl x50
 check "$ok" "the 2nd one is exactly our Edge intermediate"
 
 # ---------------------------------------------------------------------------
-step "Inside the leaf: SAN, EKU, lifetime" "Our step-ca template allows serverAuth only; ACME put both names in the SAN."
+step "Inside the leaf: SAN, EKU, lifetime" "Our step-ca template allows serverAuth only; ACME put the requested name in the SAN."
 why "browsers and curl ignore the CN since years: only the SAN counts. EKU says what the key may be used for."
 L="$WORK/served-1.pem"
 openssl x509 -in "$L" -noout -subject -issuer -dates -ext subjectAltName,extendedKeyUsage,keyUsage | sed 's/^/    /'
-ok=0; openssl x509 -in "$L" -noout -ext subjectAltName | grep -q 'DNS:app.pki.lab' \
-  && openssl x509 -in "$L" -noout -ext subjectAltName | grep -q 'DNS:pt.pki.lab' && ok=1
-check "$ok" "SAN holds app.pki.lab and pt.pki.lab"
+ok=0; [[ "$(openssl x509 -in "$L" -noout -ext subjectAltName | tail -1 | xargs)" == "DNS:app.pki.lab" ]] && ok=1
+check "$ok" "SAN is exactly app.pki.lab (pt.pki.lab is passthrough: the LB holds no cert for it)"
 ok=0; [[ "$(openssl x509 -in "$L" -noout -ext extendedKeyUsage | tail -1 | xargs)" == "TLS Web Server Authentication" ]] && ok=1
 check "$ok" "EKU is serverAuth only (template step-ca/edge-leaf.tpl)"
 nb="$(date -d "$(openssl x509 -in "$L" -noout -startdate | cut -d= -f2)" +%s)"
@@ -76,7 +75,6 @@ why "curl/OpenSSL (C), Go crypto/x509 and the hostname check: each one can fail 
 show_cmd "curl --cacert pki/root/root.crt $URL"
 expect_ok "curl with root.crt: $(curl -sS --cacert "$ROOT_CRT" "${RES[@]}" "$URL" 2>&1 | tr -d '\n')" \
   curl -fsS --cacert "$ROOT_CRT" "${RES[@]}" "$URL"
-expect_ok "curl https://pt.pki.lab/ (the 2nd SAN) works too" curl -fsS --cacert "$ROOT_CRT" "${RES[@]}" https://pt.pki.lab/
 expect_ok "openssl verify with root only + the chain from the handshake" \
   openssl verify -CAfile "$ROOT_CRT" -untrusted "$WORK/served-2.pem" -purpose sslserver "$L"
 cat "$WORK/served-1.pem" "$WORK/served-2.pem" > "$WORK/fullchain.pem"

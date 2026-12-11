@@ -50,7 +50,7 @@ spec:
   containers:
   - name: curl
     image: $CURL_IMAGE
-    command: ["sh", "-c", "curl -sS --max-time 10 $cacert https://app.pki.lab/"]$mount
+    command: ["sh", "-c", "curl -sS --max-time 10 $cacert https://app.pki.lab/lb"]$mount
 EOF
   kubectl -n "$NS" wait --for=jsonpath='{.status.phase}'=Succeeded "pod/$1" --timeout=90s >/dev/null 2>&1
   kubectl -n "$NS" logs "$1" 2>&1

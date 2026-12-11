@@ -14,3 +14,10 @@ service:
       nodePort: 30443
 resources:
   requests: {cpu: 10m, memory: 64Mi}
+# Istio exports only a small set of Envoy stats by default. The TLS failure counters of the listeners
+# (ssl.fail_verify_no_cert, fail_verify_error, fail_verify_san, connection_error, handshake) are
+# not in it. Phase 7's failure gallery reads them: this is how the SERVER side sees TLS failures.
+podAnnotations:
+  proxy.istio.io/config: |
+    proxyStatsMatcher:
+      inclusionRegexps: ["listener\\..*\\.ssl\\..*"]

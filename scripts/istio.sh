@@ -49,6 +49,7 @@ istiod_log() {
     --sort-by=.metadata.creationTimestamp -o jsonpath='{.items[-1:].metadata.name}')"
   kubectl -n istio-system logs "$pod" --tail=-1 2>/dev/null
 }
+gw_mode() { kubectl -n istio-system get gateway pki-gw -o jsonpath='{.spec.servers[0].tls.mode}' 2>/dev/null; }
 lifetime_h() { echo $(( ( $(date -d "$(openssl x509 -in "$1" -noout -enddate | cut -d= -f2)" +%s) - $(date -d "$(openssl x509 -in "$1" -noout -startdate | cut -d= -f2)" +%s) ) / 3600 )); }
 restart_mesh() { # restart every workload with a sidecar + the gateway, so they get new certs
   kubectl -n istio-system rollout restart deploy/istio-ingressgateway >/dev/null
@@ -73,15 +74,27 @@ common_checks() {
   check "$ok" "STRICT: legacy (no sidecar) -> web is refused: ${out##*curl: }"
   if [[ -n "${BRIDGE_IP:-}" ]]; then
     code="$(curl -sS -o /dev/null -w '%{http_code}' --cacert "$ROOT_CRT" --resolve "gw.pki.lab:443:$BRIDGE_IP" https://gw.pki.lab/get 2>&1)"
-    ok=0; [[ "$code" == 200 ]] && ok=1; check "$ok" "laptop -> gateway (gw.pki.lab, Internal CA cert) -> web: HTTP $code"
+    if [[ "$(gw_mode)" == MUTUAL ]]; then
+      # phase 6: the gateway wants a client cert; the full path is checked by the LB (app.pki.lab)
+      code="$(curl -sS -o /dev/null -w '%{http_code}' --cacert "$ROOT_CRT" --resolve "app.pki.lab:443:$VM_IP" https://app.pki.lab/get 2>&1)"
+      ok=0; [[ "$code" == 200 ]] && ok=1; check "$ok" "laptop -> LB -> gateway (MUTUAL, phase 6) -> web: HTTP $code"
+    else
+      ok=0; [[ "$code" == 200 ]] && ok=1; check "$ok" "laptop -> gateway (gw.pki.lab, Internal CA cert) -> web: HTTP $code"
+    fi
   fi
   wl_cert app web
   openssl x509 -in "$WORK/web.pem" -noout -issuer -dates -ext subjectAltName | sed 's/^/    /'
   ok=0; openssl x509 -in "$WORK/web.pem" -noout -ext subjectAltName | grep -q 'URI:spiffe://pki.lab/ns/app/sa/web' && ok=1
   check "$ok" "workload identity: spiffe://pki.lab/ns/app/sa/web"
   expect_ok "workload cert chains to OUR root (Go x509, chain as sent by Envoy)" x509check -roots "$ROOT_CRT" -usage any "$WORK/web.pem"
-  ok=0; [[ "$(kubectl -n app get configmap istio-ca-root-cert -o jsonpath='{.data.root-cert\.pem}' | fpr)" == "$(fpr -in "$ROOT_CRT")" ]] && ok=1
-  check "$ok" "mesh trust anchor (ConfigMap app/istio-ca-root-cert) = our root"
+  local want="$ROOT_CRT" wname="our root"
+  if [[ "$MODE" == csr ]] && [[ "$(kubectl -n istio-system get secret istio-root-ca -o jsonpath='{.data.ca\.pem}' 2>/dev/null | base64 -d | fpr)" == "$(fpr -in "$MESH_CRT")" ]]; then
+    want="$MESH_CRT"; wname="Mesh CA G1 (narrow anchor, phase 7)"
+  fi
+  local a=""
+  for _ in $(seq 1 20); do a="$(kubectl -n app get configmap istio-ca-root-cert -o jsonpath='{.data.root-cert\.pem}' | fpr)"; [[ "$a" == "$(fpr -in "$want")" ]] && break; sleep 2; done
+  ok=0; [[ "$a" == "$(fpr -in "$want")" ]] && ok=1
+  check "$ok" "mesh trust anchor (ConfigMap app/istio-ca-root-cert) = $wname"
 }
 
 echo "${B}PKI lab: Istio $ISTIO_VERSION with our Mesh CA (MODE=$MODE)${R}"
@@ -101,7 +114,8 @@ step "The plug-in CA: Secret istio-system/cacerts" \
   "ca-cert.pem = Mesh CA G1, ca-key.pem = its key, root-cert.pem = our root, cert-chain.pem = Mesh CA G1."
 why "without cacerts istiod generates its own self-signed root; with it, every SPIFFE identity chains to OUR root."
 info "${DIM}cert-chain.pem holds only the intermediate: Istio 1.32 appends root-cert.pem itself (with the root in both, Envoy sends it twice).${R}"
-kubectl create namespace istio-system --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+# create only if missing: an apply without the label would remove phase 4's pki-lab.io/trust=enabled (3-way merge)
+kubectl get namespace istio-system >/dev/null 2>&1 || kubectl create namespace istio-system >/dev/null
 kubectl -n istio-system create secret generic cacerts \
   --from-file=ca-cert.pem="$MESH_CRT" --from-file=ca-key.pem="$MESH_KEY" \
   --from-file=root-cert.pem="$ROOT_CRT" --from-file=cert-chain.pem="$MESH_CRT" \
@@ -135,10 +149,15 @@ check "$ok" "istiod log: 'Use root cert from etc/cacerts/root-cert.pem' (plug-in
 
 # ---------------------------------------------------------------------------
 step "Workloads and policy" \
-  "app: web + client WITH sidecars; legacy: curl + openssl WITHOUT. Mesh-wide STRICT; Gateway pki-gw (SIMPLE) -> web."
+  "app: web + client WITH sidecars; legacy: curl + openssl WITHOUT. Mesh-wide STRICT; Gateway pki-gw (SIMPLE, or MUTUAL once phase 6 ran) -> web."
 why "STRICT means a sidecar only accepts mTLS from a mesh identity; anything else is reset at the TCP level."
 kubectl apply -f "$K/apps/apps.yaml" >/dev/null
 kubectl apply -f "$K/istio/mesh-policy.yaml" >/dev/null
+if [[ "$(gw_mode)" == MUTUAL ]]; then
+  info "${DIM}Gateway pki-gw is MUTUAL (phase 6 is active): left as it is${R}"
+else
+  kubectl apply -f "$K/istio/gateway-simple.yaml" >/dev/null
+fi
 (( rolled_back )) && restart_mesh
 for d in app/web app/client legacy/curl legacy/openssl; do kubectl -n "${d%/*}" rollout status "deploy/${d#*/}" --timeout=180s >/dev/null; done
 # Istio 1.32 injects a NATIVE sidecar: istio-proxy is an init container with restartPolicy Always
@@ -169,7 +188,20 @@ kubectl -n cert-manager create secret generic mesh-ca \
   --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 printf 'apiVersion: cert-manager.io/v1\nkind: ClusterIssuer\nmetadata: {name: mesh-ca}\nspec: {ca: {secretName: mesh-ca}}\n' | kubectl apply -f - >/dev/null
 expect_ok "ClusterIssuer mesh-ca is Ready" kubectl wait --for=condition=Ready clusterissuer/mesh-ca --timeout=60s
-kubectl -n istio-system create secret generic istio-root-ca --from-file=ca.pem="$ROOT_CRT" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+# The mesh trust anchor (what istio-csr pins and Istio distributes as root-cert.pem):
+#   root  Root R1 (phase 5 default; every CA under R1 can then mint mesh identities, see demo-mesh step 6)
+#   mesh  Mesh CA G1 only (the phase 7 fix: make demo-lifecycle). A rerun keeps whatever is active,
+#         unless MESH_ANCHOR is set explicitly.
+cur_anchor="$(kubectl -n istio-system get secret istio-root-ca -o jsonpath='{.data.ca\.pem}' 2>/dev/null | base64 -d | fpr 2>/dev/null)"
+if [[ -z "${MESH_ANCHOR:-}" ]]; then
+  if [[ -n "$cur_anchor" && "$cur_anchor" != "$(fpr -in "$ROOT_CRT")" ]]; then MESH_ANCHOR=keep; else MESH_ANCHOR=root; fi
+fi
+case "$MESH_ANCHOR" in
+  root) kubectl -n istio-system create secret generic istio-root-ca --from-file=ca.pem="$ROOT_CRT" --dry-run=client -o yaml | kubectl apply -f - >/dev/null ;;
+  mesh) kubectl -n istio-system create secret generic istio-root-ca --from-file=ca.pem="$MESH_CRT" --dry-run=client -o yaml | kubectl apply -f - >/dev/null ;;
+  keep) info "${DIM}mesh anchor: keeping the narrowed anchor from phase 7 (MESH_ANCHOR=root to reset)${R}" ;;
+  *) die "MESH_ANCHOR must be root or mesh" ;;
+esac
 
 # ---------------------------------------------------------------------------
 step "Install istio-csr $ISTIO_CSR_VERSION in istio-system" \

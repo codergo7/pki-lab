@@ -21,7 +21,7 @@ COREDNS_IMAGE="coredns/coredns:${COREDNS_VERSION:?set by the Makefile}"
 STEP_CA_IMAGE="smallstep/step-ca:${STEP_CA_VERSION:?set by the Makefile}"
 HAPROXY_BRANCH="${HAPROXY_BRANCH:?set by the Makefile}"
 EDGE_CERT_DURATION="${EDGE_CERT_DURATION:-10m}"
-EDGE_DOMAINS="${EDGE_DOMAINS:-app.pki.lab,pt.pki.lab}"
+EDGE_DOMAINS="${EDGE_DOMAINS:-app.pki.lab}"   # pt.pki.lab is passthrough (phase 6): the LB never uses a cert for it
 ROOT_CRT="$LAB_ROOT/pki/root/root.crt"
 EDGE_CRT="$LAB_ROOT/pki/edge/edge.crt"
 B_DIR="$LAB_ROOT/build"
@@ -136,7 +136,7 @@ step "Provision the VM: HAProxy ${HAPROXY_BRANCH}, lego, trust store, DNS" \
   "vm/provision.sh runs inside the VM (idempotent). The root goes into /usr/local/share/ca-certificates."
 why "the VM is a separate machine: it needs its own trust store and its own resolver before it can talk ACME."
 vm mkdir -p /tmp/pki-lab
-for f in "$LAB_ROOT/vm/provision.sh" "$LAB_ROOT/vm/haproxy.cfg" "$LAB_ROOT/vm/lego-deploy-haproxy" \
+for f in "$LAB_ROOT/vm/provision.sh" "$LAB_ROOT/vm/haproxy.cfg" "$LAB_ROOT/vm/lego-deploy-haproxy" "$LAB_ROOT/vm/haproxy-push-cert" \
          "$LAB_ROOT/vm/lego-renew.service" "$LAB_ROOT/vm/lego-renew.timer" "$LAB_ROOT/bin/lego" "$ROOT_CRT"; do
   timeout 120 multipass transfer "$f" "$VM:/tmp/pki-lab/" || die "transfer $f failed"
 done
@@ -168,11 +168,11 @@ check "$ok" "lego-renew.timer is active (checks every 60 s)"
 step "Client -> LB: the laptop, with only root.crt" \
   "curl resolves app.pki.lab to the VM (--resolve: no change to your /etc/hosts)."
 why "the end-to-end proof: the server sends leaf + Edge intermediate, the client only needs the root."
-show_cmd "curl --cacert pki/root/root.crt --resolve app.pki.lab:443:$VM_IP https://app.pki.lab/"
-out="$(curl -sS --cacert "$ROOT_CRT" --resolve "app.pki.lab:443:$VM_IP" https://app.pki.lab/ 2>&1)"
+show_cmd "curl --cacert pki/root/root.crt --resolve app.pki.lab:443:$VM_IP https://app.pki.lab/lb"
+out="$(curl -sS --cacert "$ROOT_CRT" --resolve "app.pki.lab:443:$VM_IP" https://app.pki.lab/lb 2>&1)"
 info "→ $out"
 ok=0; [[ "$out" == pki-lb:* ]] && ok=1; check "$ok" "curl --cacert root.crt https://app.pki.lab works"
 expect_fail "without our root (system trust store only): refused" 'unable to get local issuer certificate|self-signed certificate in certificate chain' \
-  curl -sS --resolve "app.pki.lab:443:$VM_IP" https://app.pki.lab/
+  curl -sS --resolve "app.pki.lab:443:$VM_IP" https://app.pki.lab/lb
 
 summary

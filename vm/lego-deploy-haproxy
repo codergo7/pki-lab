@@ -1,21 +1,9 @@
 #!/usr/bin/env bash
 # lego --deploy-hook: runs after a certificate is obtained or renewed.
-# Builds the HAProxy PEM (full chain + key) and swaps it into the RUNNING HAProxy
+# Hands the new cert to haproxy-push-cert, which swaps it into the RUNNING HAProxy
 # through the runtime API: no reload, no dropped connections.
 set -euo pipefail
-PEM=/etc/haproxy/certs/app.pki.lab.pem
-SOCK=/run/haproxy/admin.sock
-
-new="$(mktemp)"; trap 'rm -f "$new"' EXIT
-cat "$LEGO_HOOK_CERT_PATH" "$LEGO_HOOK_CERT_KEY_PATH" > "$new"
-
-# 1. on disk, so a restart picks it up
-install -m 600 -o haproxy -g haproxy "$new" "$PEM"
-
-# 2. in memory: a transaction ("set" + "commit") on the runtime API
-{ printf 'set ssl cert %s <<\n' "$PEM"; cat "$new"; printf '\n'; } | socat - "UNIX-CONNECT:$SOCK"
-echo "commit ssl cert $PEM" | socat - "UNIX-CONNECT:$SOCK"
-
+/usr/local/bin/haproxy-push-cert /etc/haproxy/certs/app.pki.lab.pem "$LEGO_HOOK_CERT_PATH" "$LEGO_HOOK_CERT_KEY_PATH"
 serial="$(openssl x509 -in "$LEGO_HOOK_CERT_PATH" -noout -serial | cut -d= -f2)"
 logger -t lego-deploy "deployed $LEGO_HOOK_CERT_DOMAINS serial=$serial via runtime API"
 echo "lego-deploy: HAProxy now serves serial $serial"

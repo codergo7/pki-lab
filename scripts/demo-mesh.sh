@@ -11,6 +11,7 @@ set -uo pipefail
 
 export KUBECONFIG="$LAB_ROOT/.kube/config"
 ROOT_CRT="$LAB_ROOT/pki/root/root.crt"
+MESH_CRT="$LAB_ROOT/pki/mesh/mesh.crt"
 [[ -f "$LAB_ROOT/build/edge.env" ]] && . "$LAB_ROOT/build/edge.env"
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/pki-demo-mesh.XXXXXX")"
@@ -37,6 +38,11 @@ for s in json.load(sys.stdin)["dynamicActiveSecrets"]:
         open(sys.argv[1], "wb").write(base64.b64decode(t["validationContext"]["trustedCa"]["inlineBytes"]))' \
     "$WORK/$2-rootca.pem" > "$WORK/$2.pem"
 }
+# The mesh anchor: Root R1 (phase 5) or only Mesh CA G1 (after the phase 7 fix, make demo-lifecycle)
+ANCHOR=root; ANCHOR_CRT="$ROOT_CRT"; ANCHOR_CN="PKI Lab Root CA R1"
+if [[ "$(kubectl -n app get cm istio-ca-root-cert -o jsonpath='{.data.root-cert\.pem}' 2>/dev/null | fpr)" == "$(fpr -in "$MESH_CRT")" ]]; then
+  ANCHOR=mesh; ANCHOR_CRT="$MESH_CRT"; ANCHOR_CN="PKI Lab Mesh CA G1"
+fi
 lifetime_h() { echo $(( ( $(date -d "$(openssl x509 -in "$1" -noout -enddate | cut -d= -f2)" +%s) - $(date -d "$(openssl x509 -in "$1" -noout -startdate | cut -d= -f2)" +%s) ) / 3600 )); }
 # s_client from the legacy namespace (no sidecar) to web.app:8080
 legacy_tls() { kubectl -n legacy exec deploy/openssl -- sh -c "$1" 2>&1; }
@@ -92,15 +98,21 @@ awk 'f>0{print} /END CERT/{f++}' "$WORK/web.pem" > "$WORK/web-rest.pem"
 expect_ok "openssl: web cert -> Mesh CA G1 -> Root R1" openssl verify -CAfile "$ROOT_CRT" -untrusted "$WORK/web-rest.pem" "$WORK/web-leaf.pem"
 out="$(x509check -roots "$ROOT_CRT" -usage any "$WORK/web.pem" 2>&1)"; info "x509check: $out"
 ok=0; [[ "$out" == OK* ]] && ok=1; check "$ok" "Go crypto/x509 agrees"
-r="$(fpr -in "$ROOT_CRT")"
+r="$(fpr -in "$ROOT_CRT")"; m="$(fpr -in "$ANCHOR_CRT")"
 a="$(fpr -in "$WORK/web-rootca.pem")"
 b="$(kubectl -n app get cm istio-ca-root-cert -o jsonpath='{.data.root-cert\.pem}' | fpr)"
 c="$(kubectl -n app get cm pki-lab-roots -o jsonpath='{.data.root\.crt}' | fpr)"
 info "R1 on disk           ${r:0:23}…"
+[[ "$ANCHOR" == mesh ]] && info "Mesh CA G1 on disk   ${m:0:23}…"
 info "Envoy ROOTCA         ${a:0:23}…"
 info "istio-ca-root-cert   ${b:0:23}…"
 info "pki-lab-roots        ${c:0:23}…"
-ok=0; [[ -n "$r" && "$a" == "$r" && "$b" == "$r" && "$c" == "$r" ]] && ok=1; check "$ok" "all three anchors are Root R1"
+if [[ "$ANCHOR" == root ]]; then
+  ok=0; [[ -n "$r" && "$a" == "$r" && "$b" == "$r" && "$c" == "$r" ]] && ok=1; check "$ok" "all three anchors are Root R1"
+else
+  ok=0; [[ -n "$m" && "$a" == "$m" && "$b" == "$m" && "$c" == "$r" ]] && ok=1
+  check "$ok" "narrow anchor (phase 7): the mesh trusts only Mesh CA G1; trust-manager still hands out R1 for everything else"
+fi
 
 # ---------------------------------------------------------------------------
 step "STRICT, seen from outside the mesh (namespace legacy, no sidecar)" \
@@ -111,10 +123,10 @@ out="$(kubectl -n legacy exec deploy/curl -- curl -sS --max-time 5 http://web.ap
 info "${DIM}$(grep -m1 "curl: " <<<"$out")${R}"
 ok=0; grep -Eq 'Connection reset by peer|Recv failure' <<<"$out" && ok=1; check "$ok" "plain HTTP from outside the mesh is reset"
 show_cmd "kubectl -n legacy exec deploy/openssl -- openssl s_client -connect web.app:8080"
-out="$(legacy_tls 'printf "GET /get HTTP/1.1\r\nHost: web\r\nConnection: close\r\n\r\n" | timeout 8 openssl s_client -connect web.app:8080 -servername web.app.svc.cluster.local')"
-grep -E '^ [0-9] s:|^   i:|Acceptable client certificate CA names|^O=PKI Lab, CN=PKI Lab Root|Negotiated TLS1.3 group|alert' <<<"$out" | sed 's/^/    /'
-ok=0; grep -A1 'Acceptable client certificate CA names' <<<"$out" | grep -q 'CN=PKI Lab Root CA R1' && ok=1
-check "$ok" "the sidecar asks for a client cert and names Root R1 as acceptable CA"
+out="$(legacy_tls 'printf "GET /get HTTP/1.1\r\nHost: web\r\nConnection: close\r\n\r\n" | timeout 8 openssl s_client -ign_eof -connect web.app:8080 -servername web.app.svc.cluster.local')"
+grep -E '^ [0-9] s:|^   i:|Acceptable client certificate CA names|^O=PKI Lab, (OU=mesh, )?CN=PKI Lab (Root|Mesh)|Negotiated TLS1.3 group|alert' <<<"$out" | sed 's/^/    /'
+ok=0; grep -A1 'Acceptable client certificate CA names' <<<"$out" | grep -q "CN=$ANCHOR_CN" && ok=1
+check "$ok" "the sidecar asks for a client cert and names $ANCHOR_CN as acceptable CA"
 ok=0; grep -q 'alert certificate required' <<<"$out" && ok=1
 check "$ok" "without a client cert: TLS 1.3 alert 116 'certificate required'"
 
@@ -126,7 +138,15 @@ show_cmd "kubectl -n app exec deploy/client -- curl -s http://web.app:8080/heade
 x="$(kubectl -n app exec deploy/client -c curl -- curl -s http://web.app:8080/headers | python3 -c 'import json,sys; print(json.load(sys.stdin)["headers"]["X-Forwarded-Client-Cert"][0])')"
 info "XFCC: $x"
 ok=0; grep -q 'URI=spiffe://pki.lab/ns/app/sa/client' <<<"$x" && ok=1; check "$ok" "mesh call: caller is spiffe://pki.lab/ns/app/sa/client"
-if [[ -n "${BRIDGE_IP:-}" ]]; then
+gwmode="$(kubectl -n istio-system get gateway pki-gw -o jsonpath='{.spec.servers[0].tls.mode}' 2>/dev/null)"
+if [[ "$gwmode" == MUTUAL && -n "${VM_IP:-}" ]]; then
+  # phase 6: the gateway wants a client cert, so go through the LB; XFCC then holds one element per hop
+  show_cmd "curl --cacert root.crt --resolve app.pki.lab:443:$VM_IP https://app.pki.lab/headers   (laptop -> LB -> gateway -> web)"
+  x="$(curl -s --cacert "$ROOT_CRT" --resolve "app.pki.lab:443:$VM_IP" https://app.pki.lab/headers | python3 -c 'import json,sys,re; print(re.sub(r"Cert=\"[^\"]*\";","",json.load(sys.stdin)["headers"]["X-Forwarded-Client-Cert"][0]))' 2>/dev/null)"
+  info "XFCC: ${x//,By=/$'\n'        By=}"
+  ok=0; grep -q 'DNS=lb.pki.lab' <<<"$x" && grep -q 'URI=spiffe://pki.lab/ns/istio-system/sa/istio-ingressgateway' <<<"$x" && ok=1
+  check "$ok" "two hops, two identities: the gateway saw the LB (DNS=lb.pki.lab), web saw the gateway (SPIFFE)"
+elif [[ -n "${BRIDGE_IP:-}" ]]; then
   show_cmd "curl --cacert root.crt --resolve gw.pki.lab:443:$BRIDGE_IP https://gw.pki.lab/headers"
   x="$(curl -s --cacert "$ROOT_CRT" --resolve "gw.pki.lab:443:$BRIDGE_IP" https://gw.pki.lab/headers | python3 -c 'import json,sys; print(json.load(sys.stdin)["headers"]["X-Forwarded-Client-Cert"][0])' 2>/dev/null)"
   info "XFCC: $x"
@@ -135,7 +155,7 @@ if [[ -n "${BRIDGE_IP:-}" ]]; then
 fi
 
 # ---------------------------------------------------------------------------
-step "Finding: the Internal CA can mint a mesh identity" \
+step "Finding: can the Internal CA mint a mesh identity? (anchor now: $ANCHOR)" \
   "Envoy trusts Root R1. The Internal CA is also under R1, and its name constraints only cover DNS: URIs are free." \
   "So a cert-manager Certificate from ClusterIssuer internal-ca, with a SPIFFE URI, IS a mesh identity."
 why "the mesh anchor is wider than the mesh. This is the 'narrowest anchor' rule from phase 1, broken on purpose here."
@@ -164,10 +184,15 @@ for f in f.crt f.key f-chain.pem; do kubectl -n legacy exec -i deploy/openssl --
 info "${DIM}note: s_client -cert sends only the first cert; -cert_chain adds the Internal CA, or Envoy says 'unknown ca'${R}"
 show_cmd "openssl s_client -connect web.app:8080 -cert f.crt -cert_chain internal.crt -key f.key   (from legacy, no sidecar)"
 out="$(legacy_tls 'printf "GET /headers HTTP/1.1\r\nHost: web\r\nConnection: close\r\n\r\n" | timeout 8 openssl s_client -quiet -connect web.app:8080 -cert /tmp/forged/f.crt -cert_chain /tmp/forged/f-chain.pem -key /tmp/forged/f.key')"
-grep -E 'HTTP/1.1|URI=' <<<"$out" | sed 's/^ */    /' | cut -c1-200
-ok=0; grep -q 'HTTP/1.1 200' <<<"$out" && grep -q 'URI=spiffe://pki.lab/ns/app/sa/client' <<<"$out" && ok=1
-check "$ok" "finding: a pod OUTSIDE the mesh passes STRICT as app/client, with a cert from the Internal CA"
-info "${YELLOW}Fixes (phase 7): give Istio the Mesh CA as its only anchor (root-cert.pem = mesh.crt), or exclude${R}"
-info "${YELLOW}URI:pki.lab in the name constraints of the Edge, Kubernetes and Internal CAs (and limit who may use internal-ca).${R}"
+grep -E 'HTTP/1.1|URI=|alert' <<<"$out" | sed 's/^ */    /' | cut -c1-200
+if [[ "$ANCHOR" == root ]]; then
+  ok=0; grep -q 'HTTP/1.1 200' <<<"$out" && grep -q 'URI=spiffe://pki.lab/ns/app/sa/client' <<<"$out" && ok=1
+  check "$ok" "finding: a pod OUTSIDE the mesh passes STRICT as app/client, with a cert from the Internal CA"
+  info "${YELLOW}Fixes (phase 7, make demo-lifecycle): give Istio the Mesh CA as its only anchor, or exclude${R}"
+  info "${YELLOW}URI:pki.lab in the name constraints of the Edge, Kubernetes and Internal CAs (and limit who may use internal-ca).${R}"
+else
+  ok=0; grep -q 'alert unknown ca' <<<"$out" && ! grep -q 'HTTP/1.1 200' <<<"$out" && ok=1
+  check "$ok" "fixed (phase 7): the same forged cert is now refused: 'unknown ca' (the mesh trusts only Mesh CA G1)"
+fi
 
 summary

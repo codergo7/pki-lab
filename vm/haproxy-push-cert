@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# haproxy-push-cert PEM CERT KEY: install CERT+KEY as PEM and swap it into the RUNNING HAProxy
+# through the runtime API (set + commit): no reload, no dropped connections.
+# Works for "bind ... crt" (server certs) and "server ... crt" (client certs) alike.
+# Used by the lego deploy hook (phase 3) and by scripts/flows.sh (phase 6).
+set -euo pipefail
+PEM="$1"; CERT="$2"; KEY="$3"
+SOCK=/run/haproxy/admin.sock
+
+new="$(mktemp)"; trap 'rm -f "$new"' EXIT
+cat "$CERT" "$KEY" > "$new"
+
+# 1. on disk, so a restart picks it up
+install -D -m 600 -o haproxy -g haproxy "$new" "$PEM"
+
+# 2. in memory, if HAProxy runs and already knows this file
+if [[ -S "$SOCK" ]] && echo "show ssl cert" | socat - "UNIX-CONNECT:$SOCK" | grep -qx "$PEM"; then
+  { printf 'set ssl cert %s <<\n' "$PEM"; cat "$new"; printf '\n'; } | socat - "UNIX-CONNECT:$SOCK" >/dev/null
+  out="$(echo "commit ssl cert $PEM" | socat - "UNIX-CONNECT:$SOCK")"
+  grep -q Success <<<"$out" || { echo "haproxy-push-cert: commit failed: $out" >&2; exit 1; }
+fi
+serial="$(openssl x509 -in "$CERT" -noout -serial | cut -d= -f2)"
+logger -t haproxy-push-cert "$PEM serial=$serial"
+echo "haproxy-push-cert: $PEM serial $serial"

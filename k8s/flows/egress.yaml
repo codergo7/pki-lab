@@ -1,0 +1,54 @@
+# Flow 5: mesh app -> external service ext.pki.lab (HAProxy on the VM, :8443, cert from the Internal CA).
+# The app speaks plain HTTP to http://ext.pki.lab/; its sidecar ORIGINATES mutual TLS to the VM.
+#   - server check: ca.crt from Secret ext-client-cacert = Internal CA only, plus SAN ext.pki.lab
+#   - client cert:  Secret ext-client (Internal CA, clientAuth), loaded by the sidecar through SDS
+#   Only app=client gets this DestinationRule (workloadSelector); app/web would get a 403 from ext.pki.lab.
+# Order matters: the RBAC first. If the sidecar asks before it exists, istiod caches the "no" for a while.
+# istiod only serves a credentialName Secret to a sidecar whose ServiceAccount may LIST Secrets in its
+# namespace (a SubjectAccessReview: verb list, resource secrets, no name). Without it istiod logs
+# "client/app is not authorized to read secrets" and the sidecar's secret stays WARMING.
+# "list" cannot be limited by resourceNames: app/client can now read EVERY Secret in namespace app,
+# with the same token its app container has. See doc 06: an egress gateway avoids this.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: sidecar-credential-reader, namespace: app}
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: sidecar-credential-reader, namespace: app}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: sidecar-credential-reader}
+subjects:
+  - {kind: ServiceAccount, name: client, namespace: app}
+---
+apiVersion: networking.istio.io/v1
+kind: ServiceEntry
+metadata: {name: ext-pki-lab, namespace: app}
+spec:
+  hosts: [ext.pki.lab]
+  location: MESH_EXTERNAL
+  resolution: DNS
+  ports:
+    - {number: 80, name: http, protocol: HTTP, targetPort: 8443}
+---
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata: {name: ext-pki-lab, namespace: app}
+spec:
+  host: ext.pki.lab
+  # credentialName works at a SIDECAR only with a workloadSelector; without one Istio applies it at
+  # gateways only, and the sidecar silently sends plain text (found the hard way, see doc 06).
+  # It also scopes the client key: only app=client presents it.
+  workloadSelector:
+    matchLabels: {app: client}
+  trafficPolicy:
+    portLevelSettings:
+      - port: {number: 80}
+        tls:
+          mode: MUTUAL
+          credentialName: ext-client
+          sni: ext.pki.lab
+          subjectAltNames: [ext.pki.lab]

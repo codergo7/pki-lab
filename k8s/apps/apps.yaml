@@ -39,6 +39,9 @@ spec:
         - name: web
           image: mccutchen/go-httpbin:2.26.0
           ports: [{containerPort: 8080}]
+          # keep serving for 5 s after SIGTERM: the gateway/sidecars still route here until the
+          # endpoint removal reaches them (without it, a restart costs ~1 request: 503 "remote connection failure")
+          lifecycle: {preStop: {sleep: {seconds: 5}}}
           resources: {requests: {cpu: 10m, memory: 16Mi}}
 ---
 apiVersion: v1
@@ -78,6 +81,16 @@ spec:
           image: curlimages/curl:8.24.0
           command: ["sleep", "infinity"]
           resources: {requests: {cpu: 5m, memory: 8Mi}}
+          # Phase 6 (flow 4, the right fix): a client cert from cert-manager and our root from trust-manager.
+          # Both optional, so the pod also starts in phase 5. The kubelet updates the files on renewal.
+          volumeMounts:
+            - {name: client, mountPath: /certs, readOnly: true}
+            - {name: trust, mountPath: /trust, readOnly: true}
+      volumes:
+        - name: client
+          secret: {secretName: legacy-client, optional: true}
+        - name: trust
+          configMap: {name: pki-lab-roots, optional: true}
 ---
 apiVersion: apps/v1
 kind: Deployment

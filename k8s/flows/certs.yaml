@@ -1,0 +1,79 @@
+# Phase 6: every certificate that crosses a boundary comes from the Internal CA (ClusterIssuer internal-ca).
+# Usages are explicit: a client cert can not be used as a server cert, and the other way round.
+#
+#   pki-edge/lb-client     HAProxy -> gateway client cert       (copied to the VM by scripts/flows.sh)
+#   pki-edge/ext-pki-lab   ext.pki.lab server cert on the VM    (copied to the VM by scripts/flows.sh)
+#   app/pt-pki-lab         pt.pki.lab server cert of app/secure (TLS passthrough: the pod terminates TLS)
+#   app/ext-client         client cert the web/client sidecars present to ext.pki.lab (DestinationRule MUTUAL)
+#   legacy/legacy-client   client cert of the out-of-mesh pod legacy/curl, for the gateway (flow 4)
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: pki-edge
+  labels: {pki-lab.io/purpose: certs-for-the-vm}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: {name: lb-client, namespace: pki-edge}
+spec:
+  secretName: lb-client
+  commonName: lb.pki.lab
+  dnsNames: [lb.pki.lab]
+  usages: [digital signature, client auth]
+  privateKey: {algorithm: ECDSA, size: 256, rotationPolicy: Always}
+  # Outside the cluster nothing renews it by itself: 30 days, and 'make flows' pushes a fresh copy.
+  duration: 720h
+  renewBefore: 240h
+  issuerRef: {name: internal-ca, kind: ClusterIssuer}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: {name: ext-pki-lab, namespace: pki-edge}
+spec:
+  secretName: ext-pki-lab
+  commonName: ext.pki.lab
+  dnsNames: [ext.pki.lab]
+  usages: [digital signature, server auth]
+  privateKey: {algorithm: ECDSA, size: 256, rotationPolicy: Always}
+  duration: 720h
+  renewBefore: 240h
+  issuerRef: {name: internal-ca, kind: ClusterIssuer}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: {name: pt-pki-lab, namespace: app}
+spec:
+  secretName: pt-pki-lab
+  dnsNames: [pt.pki.lab]
+  usages: [digital signature, server auth]
+  privateKey: {algorithm: ECDSA, size: 256, rotationPolicy: Always}
+  # go-httpbin reads its cert only at start: the pod must restart after a renewal (see doc 06)
+  duration: 720h
+  renewBefore: 240h
+  issuerRef: {name: internal-ca, kind: ClusterIssuer}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: {name: ext-client, namespace: app}
+spec:
+  secretName: ext-client
+  commonName: client.app.svc.cluster.local   # HAProxy logs the CN; the SAN is what gets verified
+  dnsNames: [client.app.svc.cluster.local]
+  usages: [digital signature, client auth]
+  privateKey: {algorithm: ECDSA, size: 256, rotationPolicy: Always}
+  duration: 24h
+  renewBefore: 8h
+  issuerRef: {name: internal-ca, kind: ClusterIssuer}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: {name: legacy-client, namespace: legacy}
+spec:
+  secretName: legacy-client
+  commonName: curl.legacy.svc.cluster.local
+  dnsNames: [curl.legacy.svc.cluster.local]
+  usages: [digital signature, client auth]
+  privateKey: {algorithm: ECDSA, size: 256, rotationPolicy: Always}
+  duration: 24h
+  renewBefore: 8h
+  issuerRef: {name: internal-ca, kind: ClusterIssuer}

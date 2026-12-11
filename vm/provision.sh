@@ -34,6 +34,7 @@ update-ca-certificates >/dev/null 2>&1
 # --- 5. lego + deploy hook + systemd timer
 install -m 755 "$SRC/lego" /usr/local/bin/lego
 install -m 755 "$SRC/lego-deploy-haproxy" /usr/local/bin/lego-deploy-haproxy
+install -m 755 "$SRC/haproxy-push-cert" /usr/local/bin/haproxy-push-cert
 install -m 644 "$SRC/lego-renew.service" "$SRC/lego-renew.timer" /etc/systemd/system/
 mkdir -p /etc/lego /var/lib/lego
 chmod 700 /var/lib/lego
@@ -49,18 +50,32 @@ LEGO_HTTP_ADDRESS=127.0.0.1:8888
 LEGO_PATH=/var/lib/lego
 LEGO_LOG_FORMAT=text
 EOF
+# lego RENEWS a stored cert with the names stored in it, and ignores a changed LEGO_DOMAINS.
+# So when the name set changed, archive the stored cert: the next "lego run" places a new order.
+first="${EDGE_DOMAINS%%,*}"; stored="/var/lib/lego/certificates/${first}.crt"
+if [[ -s "$stored" ]]; then
+  have="$(openssl x509 -in "$stored" -noout -ext subjectAltName | tail -1 | tr -d ' ' | tr ',' '\n' | sed 's/^DNS://' | sort | paste -sd,)"
+  want="$(tr ',' '\n' <<<"$EDGE_DOMAINS" | sort | paste -sd,)"
+  if [[ "$have" != "$want" ]]; then
+    mkdir -p /var/lib/lego/archive
+    for f in /var/lib/lego/certificates/"${first}".*; do mv "$f" "/var/lib/lego/archive/$(basename "$f").$(date +%s)"; done
+    echo "provision: edge names changed ($have -> $want): stored cert archived, lego will order a new one"
+  fi
+fi
 
-# --- 6. HAProxy: a placeholder cert so it can start before the first ACME order
-mkdir -p /etc/haproxy/certs
-chmod 750 /etc/haproxy/certs; chown root:haproxy /etc/haproxy/certs
-PEM=/etc/haproxy/certs/app.pki.lab.pem
-if [[ ! -s "$PEM" ]]; then
+# --- 6. HAProxy: placeholder certs so it can start before the real ones exist
+#   app.pki.lab.pem  <- lego (ACME, phase 3)
+#   lb-client.pem, ext.pki.lab.pem  <- cert-manager in the cluster, pushed by scripts/flows.sh (phase 6)
+mkdir -p /etc/haproxy/certs /etc/haproxy/pki
+chmod 750 /etc/haproxy/certs /etc/haproxy/pki; chown root:haproxy /etc/haproxy/certs /etc/haproxy/pki
+for PEM in /etc/haproxy/certs/app.pki.lab.pem /etc/haproxy/pki/lb-client.pem /etc/haproxy/certs/ext.pki.lab.pem; do
+  [[ -s "$PEM" ]] && continue
   tmp="$(mktemp -d)"
   openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 \
     -subj "/CN=placeholder (not trusted)" -keyout "$tmp/k" -out "$tmp/c" 2>/dev/null
   cat "$tmp/c" "$tmp/k" > "$PEM"; rm -rf "$tmp"
   chown haproxy:haproxy "$PEM"; chmod 600 "$PEM"
-fi
+done
 install -m 644 "$SRC/haproxy.cfg" /etc/haproxy/haproxy.cfg
 haproxy -c -q -f /etc/haproxy/haproxy.cfg
 systemctl enable -q haproxy

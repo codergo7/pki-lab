@@ -6,7 +6,7 @@
 	"dnsNames": ["ca.pki.lab"],
 	"logger": { "format": "text" },
 	"db": { "type": "badgerv2", "dataSource": "/home/step/db" },
-	"crl": { "enabled": true, "generateOnRevoke": true, "cacheDuration": "1h" },
+	"crl": { "enabled": true, "generateOnRevoke": true, "cacheDuration": "1h", "idpURL": "https://ca.pki.lab:9000/1.0/crl" },
 	"authority": {
 		"claims": {
 			"minTLSCertDuration": "5m",

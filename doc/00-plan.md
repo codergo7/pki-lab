@@ -192,7 +192,7 @@ Workloads keep working because both phases chain to the same root. I'll measure 
 | `LEGO_VERSION` | v5.10.0 | released yesterday; if it is buggy I fall back to the last 5.9.x |
 | `COREDNS_VERSION` | 1.15.0 | |
 | `CLOUD_PROVIDER_KIND_VERSION` | v0.12.0 | only if Docker stand-in |
-| Slidev / Playwright | checked in Phase 8 | |
+| Slidev / playwright-chromium | 52.20.1 / 1.63.0 | same as the Keycloak_POC deck (package-lock copied) |
 
 ---
 

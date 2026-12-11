@@ -32,7 +32,7 @@ the password from `secrets/edge.pass`. Both files are mounted read-only. The roo
 
 ## The ACME flow, as seen in the logs
 
-1. `lego run` creates an account key, then `POST new-order` for `app.pki.lab` and `pt.pki.lab`.
+1. `lego run` creates an account key, then `POST new-order` for `app.pki.lab`. (Until phase 6 the order also held `pt.pki.lab`. Since then `pt` is TLS passthrough, so the LB holds no cert for it. lego renews a stored cert with its stored names, so `provision.sh` archives the stored cert when the name set changes.)
 2. step-ca answers with **one http-01 challenge per name**. lego serves the tokens on `127.0.0.1:8888`, and HAProxy
    forwards `/.well-known/acme-challenge/` on port 80 there.
 3. step-ca resolves `app.pki.lab` through `pki-dns` and fetches `http://app.pki.lab/.well-known/acme-challenge/<token>`.
@@ -108,7 +108,7 @@ In lego, moving to LE changes **only the server URL** and the challenge flags. T
 ```bash
 . build/edge.env
 dig @$BRIDGE_IP -p $DNS_PORT app.pki.lab
-curl --cacert pki/root/root.crt --resolve app.pki.lab:443:$VM_IP https://app.pki.lab/
+curl --cacert pki/root/root.crt --resolve app.pki.lab:443:$VM_IP https://app.pki.lab/lb     # /lb is answered by HAProxy itself; other paths go to the cluster (phase 6)
 openssl s_client -connect $VM_IP:443 -servername app.pki.lab -showcerts </dev/null | grep -E ' s:| i:'
 multipass exec pki-lb -- sudo journalctl -u lego-renew.service -f -o cat    # watch the renewals
 docker logs -f pki-ca | grep acme                                          # the CA side

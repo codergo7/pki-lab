@@ -1,0 +1,101 @@
+# Phase 6 Gateway: replaces k8s/istio/gateway-simple.yaml.
+#
+#  server 1  gw.pki.lab (+ app.pki.lab as Host header from the LB)   tls MUTUAL
+#            Server cert: Secret gw-pki-lab-tls (Internal CA, phase 4).
+#            Client CA:   Secret gw-pki-lab-tls-cacert, ca.crt = Internal CA ONLY (scripts/flows.sh creates it).
+#            Istio prefers <credentialName>-cacert over the ca.crt inside gw-pki-lab-tls; that ca.crt is
+#            the ROOT, and with it the gateway would accept client certs from every CA under the root.
+#            subjectAltNames: only these two client identities; a valid Internal CA cert with another name is refused.
+#  server 2  pt.pki.lab   tls PASSTHROUGH: routed on SNI, TLS is NOT terminated here (app/secure terminates it)
+apiVersion: networking.istio.io/v1
+kind: Gateway
+metadata:
+  name: pki-gw
+  namespace: istio-system
+spec:
+  selector:
+    istio: ingressgateway
+  servers:
+    - port: {number: 443, name: https-mutual, protocol: HTTPS}
+      hosts: [gw.pki.lab, app.pki.lab]
+      tls:
+        mode: MUTUAL
+        credentialName: gw-pki-lab-tls
+        subjectAltNames: [lb.pki.lab, curl.legacy.svc.cluster.local]
+    - port: {number: 443, name: tls-passthrough, protocol: TLS}
+      hosts: [pt.pki.lab]
+      tls:
+        mode: PASSTHROUGH
+---
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  name: web
+  namespace: app
+spec:
+  hosts: [gw.pki.lab, app.pki.lab]
+  gateways: [istio-system/pki-gw]
+  http:
+    - route:
+        - destination:
+            host: web.app.svc.cluster.local
+            port: {number: 8080}
+---
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  name: pt
+  namespace: app
+spec:
+  hosts: [pt.pki.lab]
+  gateways: [istio-system/pki-gw]
+  tls:
+    - match:
+        - port: 443
+          sniHosts: [pt.pki.lab]
+      route:
+        - destination:
+            host: secure.app.svc.cluster.local
+            port: {number: 8443}
+---
+# The passthrough backend: go-httpbin with its OWN TLS (cert pt.pki.lab from the Internal CA).
+# It still has a sidecar: gateway -> sidecar is mesh mTLS, and the client's TLS rides inside it.
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: secure, namespace: app}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: secure, namespace: app}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: secure}}
+  template:
+    metadata: {labels: {app: secure}}
+    spec:
+      serviceAccountName: secure
+      containers:
+        - name: httpbin
+          image: mccutchen/go-httpbin:2.26.0
+          env:
+            - {name: PORT, value: "8443"}
+            - {name: HTTPS_CERT_FILE, value: /tls/tls.crt}
+            - {name: HTTPS_KEY_FILE, value: /tls/tls.key}
+          ports: [{containerPort: 8443}]
+          # keep serving for 5 s after SIGTERM: the gateway/sidecars still route here until the
+          # endpoint removal reaches them (without it, a restart costs ~1 request: 503 "remote connection failure")
+          lifecycle: {preStop: {sleep: {seconds: 5}}}
+          volumeMounts: [{name: tls, mountPath: /tls, readOnly: true}]
+          resources: {requests: {cpu: 5m, memory: 16Mi}}
+      volumes:
+        - name: tls
+          secret: {secretName: pt-pki-lab}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: secure, namespace: app}
+spec:
+  selector: {app: secure}
+  ports:
+    # appProtocol tls: Istio must treat this as opaque TLS, not HTTP
+    - {name: tls, port: 8443, targetPort: 8443, appProtocol: tls}

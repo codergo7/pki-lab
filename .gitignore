@@ -12,3 +12,4 @@ bin/
 *.csr
 presentation/slidev/node_modules/
 presentation/slidev/dist/
+build/

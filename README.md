@@ -18,8 +18,8 @@ make up          # build what exists so far
 | --- | --- | --- | --- | --- |
 | 0 | Plan: architecture, CA table, tool choices, versions | [doc/00-plan.md](doc/00-plan.md) | – | done |
 | 1 | Root + intermediates ceremony, name constraints, EKU, pathlen | [doc/01-hierarchy-and-ceremony.md](doc/01-hierarchy-and-ceremony.md) | `make ceremony` | done |
-| 2 | kind with our Kubernetes CA; Kubernetes' own PKI | – | – | next |
-| 3 | DNS + step-ca + VM + HAProxy + ACME | – | – | |
+| 2 | kind with our Kubernetes CA; Kubernetes' own PKI (4 trust domains, CSR API, no revocation) | [doc/02-kubernetes-pki.md](doc/02-kubernetes-pki.md) | `make cluster`, `make demo-k8s-pki` | done |
+| 3 | DNS + step-ca + VM + HAProxy + ACME | – | – | next |
 | 4 | cert-manager + trust-manager; gateway certificate | – | – | |
 | 5 | Istio: plug-in CA, STRICT mTLS, then istio-csr | – | – | |
 | 6 | LB → gateway mTLS; out-of-mesh and external flows | – | – | |

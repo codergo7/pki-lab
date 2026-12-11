@@ -23,12 +23,12 @@ DOMAIN     ?= pki.lab
 export KUBECONFIG := $(CURDIR)/.kube/config
 export PATH := $(CURDIR)/bin:$(PATH)
 
-.PHONY: help tools up down clean clean-pki ceremony show-pki versions
+.PHONY: help tools up down clean clean-pki ceremony show-pki versions cluster cluster-delete demo-k8s-pki ceremony-auto
 
 help:
 	@echo "PKI lab targets"
-	@echo "  make up            Build everything that exists so far (phase 1: tools + ceremony)"
-	@echo "  make down          Stop the lab, keep the PKI (nothing to stop yet)"
+	@echo "  make up            Build everything that exists so far (ceremony + cluster)"
+	@echo "  make down          Delete the lab cluster, keep the PKI"
 	@echo "  make clean         Remove built tools in bin/, keep keys and certificates"
 	@echo "  make clean-pki CONFIRM=yes   DELETE all CA keys and certs (a new root next time)"
 	@echo
@@ -38,6 +38,11 @@ help:
 	@echo "                     FORCE=mesh,edge re-signs those intermediates with their existing keys"
 	@echo "  make show-pki      One block per CA: subject, expiry, constraints"
 	@echo "  make versions      Show the pinned versions"
+	@echo
+	@echo "Phase 2: kind with our Kubernetes CA"
+	@echo "  make cluster       Create kind cluster $(CLUSTER) on Docker network pki-lab (172.30.0.0/24)"
+	@echo "  make demo-k8s-pki  Explore Kubernetes' own PKI: 4 trust domains, kubelet, CSR API (AUTO=1: no pauses)"
+	@echo "  make cluster-delete  Delete the $(CLUSTER) cluster only (keeps the PKI)"
 	@echo
 	@echo "Keys: pki/<ca>/<ca>.key (gitignored), passphrases: secrets/ (gitignored)"
 
@@ -60,11 +65,23 @@ show-pki:
 	  openssl x509 -in $$f -noout -ext basicConstraints,nameConstraints 2>/dev/null | grep -v X509v3 | sed 's/^ */            /'; \
 	done
 
+cluster: ceremony-auto
+	K8S_NODE_IMAGE='$(K8S_NODE_IMAGE)' ./scripts/cluster.sh
+
+ceremony-auto: tools
+	AUTO=1 ./scripts/ceremony.sh >/dev/null || AUTO=1 ./scripts/ceremony.sh
+
+demo-k8s-pki:
+	./scripts/demo-k8s-pki.sh
+
+cluster-delete:
+	kind delete cluster --name $(CLUSTER) --kubeconfig $(KUBECONFIG)
+
 up: tools
 	AUTO=1 ./scripts/ceremony.sh
+	AUTO=1 K8S_NODE_IMAGE='$(K8S_NODE_IMAGE)' ./scripts/cluster.sh
 
-down:
-	@echo "Nothing to stop yet (cluster, VM and containers come in later phases)."
+down: cluster-delete
 
 clean:
 	rm -f bin/x509check

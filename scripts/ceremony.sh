@@ -46,7 +46,8 @@ passin_for() {
 }
 # profile_hash NAME: hash of the [ NAME_* ] sections in the profile file
 profile_hash() {
-  awk -v p="[ ${1}_" 'index($0,"[ ")==1 {on = (index($0,p)==1)} on' "$CNF" | sha256sum | cut -c1-16
+  # only the settings count: comments and blank lines may change without a re-sign
+  awk -v p="[ ${1}_" 'index($0,"[ ")==1 {on = (index($0,p)==1)} on && !/^[[:space:]]*(#|$)/' "$CNF" | sha256sum | cut -c1-16
 }
 
 echo "${B}PKI lab: root + intermediates ceremony${R}"
@@ -219,7 +220,7 @@ fail_both "edge   signing www.example.com"      "$E.crt" server "$WORK/edge-bad.
 fail_both "edge   signing an IP SAN"            "$E.crt" server "$WORK/edge-ip.crt"  "$NC_OSSL" "$NC_GO"
 
 sign "$K" k8s-api   kube-apiserver serverAuth \
-  "DNS:kubernetes,DNS:kubernetes.default,DNS:kubernetes.default.svc,DNS:kubernetes.default.svc.cluster.local,DNS:pki-lab-control-plane,DNS:localhost,IP:10.96.0.1,IP:172.18.0.3,IP:127.0.0.1,IP:::1"
+  "DNS:kubernetes,DNS:kubernetes.default,DNS:kubernetes.default.svc,DNS:kubernetes.default.svc.cluster.local,DNS:pki-lab-control-plane,DNS:localhost,IP:10.96.0.1,IP:172.30.0.2,IP:127.0.0.1,IP:::1"
 sign "$K" k8s-admin kubernetes-admin clientAuth ""
 sign "$K" k8s-bad   kube-apiserver serverAuth DNS:kubernetes,DNS:api.evil.example
 ok_both   "k8s    apiserver serving SANs"       "$K.crt" server "$WORK/k8s-api.crt"

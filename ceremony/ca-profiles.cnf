@@ -38,7 +38,10 @@ authorityKeyIdentifier = keyid:always
 # cert, kubelet and admin client certs and the CSR API. Client certs carry no SAN
 # (identity is CN/O), so the constraints only matter for the serving certs.
 # The IP ranges: 10.96.0.0/12 = service CIDR (10.96.0.1 = kubernetes svc),
-# 172.16.0.0/12 = Docker networks (node IPs), 127.0.0.0/8 and ::1 = loopback.
+# 172.30.0.0/24 = the lab's own Docker network "pki-lab" (node IPs), 127.0.0.0/8 and ::1 = loopback.
+# Lesson from phase 2: the first version allowed 172.16.0.0/12 and kind's default network
+# was 192.168.16.0/20 on this laptop, so the apiserver cert was refused (doc/02). The lab now
+# creates its network with a FIXED subnet, so policy and reality cannot drift apart.
 [ kubernetes_ca ]
 basicConstraints       = critical, CA:true, pathlen:0
 keyUsage               = critical, digitalSignature, keyCertSign, cRLSign
@@ -56,7 +59,7 @@ permitted;DNS.5 = localhost
 permitted;DNS.6 = pki-lab-control-plane
 permitted;DNS.7 = pki-lab-worker
 permitted;IP.1  = 10.96.0.0/255.240.0.0
-permitted;IP.2  = 172.16.0.0/255.240.0.0
+permitted;IP.2  = 172.30.0.0/255.255.255.0
 permitted;IP.3  = 127.0.0.0/255.0.0.0
 permitted;IP.4  = ::1/ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff
 

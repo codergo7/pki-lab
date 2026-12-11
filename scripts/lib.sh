@@ -65,7 +65,7 @@ expect_fail() {
   out="$("$@" 2>&1)"; rc=$?
   if (( rc != 0 )) && grep -qE "$re" <<<"$out"; then
     check 1 "$desc"
-    grep -E "$re" <<<"$out" | head -2 | sed "s/^/      ${YELLOW}→ /;s/\$/${R}/"
+    grep -E "$re" <<<"$out" | head -2 | sed "s/^FAIL //;s/^/      ${YELLOW}→ /;s/\$/${R}/"
   else
     check 0 "$desc (exit $rc, expected an error matching /$re/)"
     echo "$out" | head -5 | sed "s/^/      ${DIM}/;s/\$/${R}/"

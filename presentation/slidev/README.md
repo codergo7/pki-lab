@@ -1,6 +1,11 @@
 # The talk: "Who do you trust, and for what?"
 
-An animated Slidev deck for the PKI lab: about **45 minutes**, 27 main slides plus 9 backup slides.
+An animated Slidev deck for the PKI lab: 47 main slides plus 9 backup slides. Estimated length:
+
+- **about 75 minutes** with everything;
+- **about 55 minutes** without the closer look at keys (slides 11–22: go from `/keys` to `/b0-words`);
+- **about 45 minutes** for experts, without Part 0 (slides 4–23: go from `/basics` to `/foundations`).
+
 Every live demo has a **replay slide** right after it. The replay types out real output from the lab's scripts, click by
 click, so the talk still works when a demo or the Wi-Fi does not.
 
@@ -11,13 +16,16 @@ make slides-check    # Playwright: screenshot every slide at every click, report
 ```
 
 `make slides-check` writes `build/slides-shots/sNN-cKK.png` (slide NN after KK clicks). It fails when content leaves the
-slide canvas or the page logs an error. `LAST=1 make slides-check` checks only the final click of each slide (faster).
+slide canvas or the page logs an error. `LAST=1 make slides-check` checks only the final click of each slide (faster);
+`SLIDES=4-11 make slides-check` checks only those slides. The full check takes about 15 minutes.
 
 ## Structure
 
 | Part | Slides | Live demo |
 | --- | --- | --- |
 | Opening | cover · "one expired cert is an outage" · agenda | – |
+| Part 0: basics (`/basics`) | key pairs · certificate anatomy · what a PKI is · the TLS 1.3 handshake (+ mTLS) · six failure scenarios · renew / revoke / rotate · (a closer look) · cheat sheet | – |
+| Part 0: a closer look (`/keys`) | symmetric keys · RSA key exchange · Diffie-Hellman · man in the middle · five CSRs · how a CA signs · how a client verifies · all keys in one picture · stolen keys · files on disk · quiz | – |
 | Foundations | trust map · how a chain is checked · the hierarchy → replay | `make ceremony` |
 | Platform | Kubernetes' four PKIs → replay · ACME at the edge → replay · cert-manager → replay | `demo-k8s-pki`, `demo-edge`, `demo-certmanager` |
 | Mesh and flows | workload identity · STRICT and the forged identity → replay · TLS sessions per path · the gateway's two locks → replay | `demo-mesh`, `demo-flows` |
@@ -39,6 +47,17 @@ Each component reads the slide's click counter and animates one step per click. 
 
 | Component | clicks | What it shows |
 | --- | --- | --- |
+| `KeyPair` | 6 | Bob's key pair; encrypt with the public key (Eve sees noise); sign with the private key; a changed message fails |
+| `CertAnatomy` | 6 | passport ↔ X.509 field by field, with the values of the live `app.pki.lab` leaf; the issuer's stamp |
+| `PkiFlow` | 6 | key pair → CSR → CA checks the name → certificate → client checks its trust store; a self-signed impostor fails |
+| `TlsHandshake` | 7 | TLS 1.3 as a sequence diagram, one message per click, an explanation panel; the mTLS messages on the last click |
+| `TlsScenarios` | 6 | four client checks as gates; six scenarios roll through them and stop at the failing gate, with the real error |
+| `CertLifecycle` | 6 | timelines: renew with overlap, forgotten renewal, stolen key → revoke, short-lived certs |
+| `FlowStage` | per flow | who holds which key and who sends what; `flow="symmetric"` (5), `rsakx` (6), `ecdhe` (5), `mitm` (5), `csr` (5), `keymap` (7) from [data/flows.ts](data/flows.ts) |
+| `CaSigns` | 5 | contents → SHA-256 → sign with the CA private key → certificate; one changed letter |
+| `CertVerify` | 6 | split, hash again, verify with the CA public key; changed name, fake CA with the same name, up the chain |
+| `KeyTheft` | 5 | which key was stolen: the damage grows from one connection to everything |
+| `KeyQuiz` | 6 | six flip cards: which key do you use? |
 | `TrustMap` | 7 | the whole lab; one hop per click, coloured by the CA that secures it, packets on every hop |
 | `ChainVerify` | 6 | leaf → intermediate → root, the six checks, who sends what, the missing intermediate |
 | `Hierarchy` | 6 | Root R1 and the four intermediates: constraints, EKU, lifetimes, refused test leaves, narrowest anchor |

@@ -253,3 +253,12 @@
 .backup-idx a:hover { transform: translateY(-2px); box-shadow: 0 12px 24px -16px rgba(20, 33, 61, 0.6); }
 .slidev-layout.replay h1 { margin-bottom: 0.6rem !important; }
 .keys-tbl table td, .keys-tbl table th { padding: 0.28rem 0.5rem !important; }
+/* Part 0 (basics): divider chips and the cheat sheet */
+.basics-steps { display: flex; flex-wrap: wrap; gap: 0.5rem; max-width: 40rem; position: relative; }
+.basics-steps span { font-size: 0.9rem; font-weight: 600; color: #fff; background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 212, 121, 0.45); border-radius: 999px; padding: 0.3rem 0.8rem; }
+.gloss { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.55rem; margin-top: 0.4rem; }
+.gloss .g { background: #fff; border: 1px solid var(--card-line); border-top: 4px solid var(--c, var(--root)); border-radius: 10px; padding: 0.45rem 0.6rem; min-height: 4.6rem; }
+.gloss .g b { display: block; color: var(--navy); font-size: 0.86rem; margin-bottom: 0.15rem; }
+.gloss .g > span { display: block; font-size: 0.72rem; color: var(--muted); line-height: 1.4; }
+.gloss .g .mono { font-size: 0.56rem; color: var(--mesh); }
+.gloss .g.mesh { --c: var(--mesh); } .gloss .g.edge { --c: var(--edge); } .gloss .g.int { --c: var(--int); }

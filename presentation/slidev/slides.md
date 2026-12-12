@@ -103,7 +103,11 @@ That is the plan for today. We build the whole chain once, we break it on purpos
 
 # The lab, layer by layer
 
-<div class="grid grid-cols-4 gap-4 mt-6">
+<div class="grid grid-cols-5 gap-3 mt-6">
+  <div v-click class="card !p-4 agenda" style="--c: var(--navy)">
+    <div class="n">0</div><h3>Basics</h3>
+    <p>Keys and certificates<br>CAs and TLS<br>What goes wrong<br>Renew, revoke, rotate</p>
+  </div>
   <div v-click class="card !p-4 agenda" style="--c: var(--root)">
     <div class="n">1</div><h3>Foundations</h3>
     <p>The trust map<br>How a chain is checked<br>The ceremony: one root, four CAs</p>
@@ -130,7 +134,9 @@ That is the plan for today. We build the whole chain once, we break it on purpos
 <!--
 Here is the plan.
 
-[click] First, the foundations: a map of the lab, how a client checks a chain, and the ceremony that creates our CAs.
+[click] We start from zero: keys, certificates, certificate authorities, TLS, and what can go wrong. Ten minutes, with pictures.
+
+[click] Then the foundations of the lab: a map of the lab, how a client checks a chain, and the ceremony that creates our CAs.
 
 [click] Then the platform: Kubernetes and its own PKI, the edge with ACME, and cert-manager.
 
@@ -142,7 +148,584 @@ Here is the plan.
 -->
 
 ---
+layout: default
+class: navy
+routeAlias: basics
+---
+
+<div class="h-full flex flex-col justify-center relative">
+  <div class="cover-rings">
+    <span v-for="i in 4" :key="i" :style="{ animationDelay: `${i * 0.8}s` }" />
+  </div>
+  <div class="kicker" v-motion :initial="{ opacity: 0, y: -10 }" :enter="{ opacity: 1, y: 0 }">Part 0 · for everyone</div>
+  <h1 class="!text-5xl !leading-tight !mb-5">
+    <span class="inline-block" v-motion :initial="{ opacity: 0, x: -40 }" :enter="{ opacity: 1, x: 0, transition: { delay: 150 } }">PKI from zero</span><br>
+    <span class="inline-block glow !text-3xl" v-motion :initial="{ opacity: 0, x: -40 }" :enter="{ opacity: 1, x: 0, transition: { delay: 450 } }">in six pictures</span>
+  </h1>
+  <div class="basics-steps">
+    <span v-for="(t, i) in ['🔑 key pairs', '📄 certificates', '🏛 CAs and trust', '🤝 the TLS handshake', '🚦 what can go wrong', '🔁 renew, revoke, rotate']" :key="t"
+      v-motion :initial="{ opacity: 0, y: 14 }" :enter="{ opacity: 1, y: 0, transition: { delay: 700 + i * 140 } }">{{ t }}</span>
+  </div>
+  <div class="mt-10 text-sm muted" v-motion :initial="{ opacity: 0 }" :enter="{ opacity: 1, transition: { delay: 1700 } }">
+    Already know this? Skip to <span class="mono">/foundations</span>. Everything after builds on these six ideas.
+  </div>
+</div>
+
+<!--
+Before the lab, ten minutes of basics. If you work with certificates every day, relax for a moment. If not, these six pictures are all you need to follow the rest.
+
+Key pairs. Certificates. Certificate authorities and trust. The TLS handshake. What can go wrong. And the life of a certificate: renew, revoke, rotate.
+
+(Presenter: to skip this part, go to the slide alias "foundations".)
+-->
+
+---
+clicks: 6
+routeAlias: b0-keys
+---
+
+<div class="kicker">Basics 1 · Public and private keys</div>
+
+# One key locks, the other one opens
+
+<KeyPair />
+
+<!--
+Everything in PKI starts with a key pair.
+
+[click] Bob creates two keys at the same time. They are linked by mathematics. The private key stays with Bob. Always. The public key, as the name says, is for everybody.
+
+[click] So Bob sends his public key to Alice. Eve listens on the network, and she gets it too. That is fine. A public key is not a secret.
+
+[click] Scenario one: encryption. Alice writes a message and locks it with Bob's public key. On the wire it is noise. Eve sees noise.
+
+[click] Only Bob's private key opens it. Not Alice, not Eve. Only Bob.
+
+[click] Scenario two: signatures. Now it goes the other way. Bob signs a message with his private key. Alice checks the signature with Bob's public key. If it matches, she knows two things: Bob wrote it, and nobody changed it.
+
+[click] Eve changes ten euros to one thousand euros. The signature no longer matches. Alice sees it immediately.
+
+Remember the two rules at the bottom. And the most important one: you cannot compute the private key from the public key. So if you lose the private key, you lose the identity. That is why this whole talk keeps asking: where is the key?
+
+In TLS, the private key is mainly used for signatures. The data itself is encrypted with a fast shared key. We see that in two slides.
+-->
+
+---
+clicks: 6
+routeAlias: b0-cert
+---
+
+<div class="kicker">Basics 2 · What is a certificate?</div>
+
+# A certificate is a signed ID card for a public key
+
+<CertAnatomy />
+
+<!--
+A public key alone is just a number. Whose number is it? A certificate answers that question.
+
+Think of a passport. The values on the right come from the real certificate of our edge, app dot pki dot lab, a few minutes ago.
+
+[click] The name. In a certificate, the name lives in the SAN, the Subject Alternative Name. Our certificate's subject is even empty. Clients look at the SAN.
+
+[click] The public key. That is the photo in the passport. Only the person with the matching private key "fits the photo".
+
+[click] The validity dates. Before or after them, the certificate is worth nothing. Our edge certificates live only minutes.
+
+[click] The issuer: who vouches for this name. Here, our Edge CA.
+
+[click] Extensions: what the certificate may be used for. A server, a client, or a CA. A passport is valid for travel; this one is valid for a TLS server.
+
+[click] And the stamp: the issuer signed all of this with its private key. Change one byte, and the signature breaks.
+
+Two things to remember. A certificate is public: you can show it to everyone. And the private key is not inside it.
+-->
+
+---
+clicks: 6
+routeAlias: b0-pki
+---
+
+<div class="kicker">Basics 3 · What is a PKI?</div>
+
+# The CA vouches; the client decides whom to believe
+
+<PkiFlow />
+
+<!--
+How does a server get a certificate, and why does a client believe it?
+
+[click] It starts on the server. The server creates its key pair. The private key is created there, and it stays there.
+
+[click] The server sends a certificate signing request, a CSR, to a certificate authority. It says: "I am app dot pki dot lab, and here is my public key." Note: the private key is not in it.
+
+[click] The CA checks the claim. Do you really control this name? On the internet that is an automatic ACME challenge. In a company it can be a human check, or a Kubernetes rule.
+
+[click] If the check passes, the CA signs the certificate and sends it back.
+
+[click] Now a client connects. The server shows its certificate. The client follows the signatures up to a root. Is that root in my trust store? The trust store is a list of roots the client believes. The admin, the operating system, or in our lab trust-manager, puts them there. Yes? Then check the name and the dates. Connected.
+
+[click] Now an attacker. Anybody can create a certificate that says "app dot pki dot lab". It is free. But they sign it themselves. The client looks for that issuer in its trust store, and does not find it. This is the real error from curl: self-signed certificate.
+
+So a PKI is not one product. It is key pairs, certificates, CAs, trust stores, and the rules: who may issue what, for whom, and for how long.
+-->
+
+---
 clicks: 7
+routeAlias: b0-tls
+---
+
+<div class="kicker">Basics 4 · How TLS works</div>
+
+# The TLS 1.3 handshake, one message at a time
+
+<TlsHandshake />
+
+<!--
+Where do certificates meet the network? In the TLS handshake. This is TLS 1.3, what you get today.
+
+[click] The client says hello. Which TLS versions and ciphers it supports. Which name it wants: that is SNI, so one server can host many names. And it sends half of a key exchange.
+
+[click] The server answers with the other half. Now both sides compute the same secret key. Eve saw both halves, and she still cannot compute it. That is the magic of Diffie-Hellman. From this point, everything is encrypted.
+
+[click] The server sends its certificate, and the intermediate CA. Not the root: the client must already have the root.
+
+[click] Now an important detail. A certificate is public. Anybody can copy it. So the server must prove that it holds the private key. It signs the handshake with it. That is CertificateVerify.
+
+[click] The client checks: does the chain end at a root I trust? Is the name in the SAN? Are we inside the dates? Is the usage right? One "no", and the handshake stops with an error.
+
+[click] Both sides send Finished, and the real data flows, protected by the fast shared key.
+
+[click] One more variant. In mutual TLS, the server also asks: and who are you? The client sends its own certificate and signature, and the server checks them the same way. Now both sides know each other. Istio does this on every call between two pods. Keep that in mind for the mesh part.
+-->
+
+---
+clicks: 6
+routeAlias: b0-fail
+---
+
+<div class="kicker">Basics 5 · Possible scenarios</div>
+
+# Four checks, six stories
+
+<TlsScenarios />
+
+<!--
+Let us run some scenarios through the four checks the client makes. Trusted issuer, right name, valid now, holds the key.
+
+[click] A normal day. Our certificate, from our CA. All four checks pass. Connected.
+
+[click] The impostor. A self-signed certificate with our name. It fails at the first gate: the issuer is not in the trust store.
+
+[click] The wrong name. The certificate is real, from our CA, but for another name. Fails at gate two. This is the real curl message from our lab. Please: never fix this with minus k, insecure.
+
+[click] Somebody forgot to renew. The certificate ended yesterday. Gate three. The outage from the beginning of the talk.
+
+[click] An attacker copies our certificate. That is easy: it is public. But without the private key they cannot sign the handshake. The client ends the handshake. The rule is in the TLS standard: a bad signature means a decrypt error.
+
+[click] And the last story, the dangerous one. The attacker steals the private key. Now all four checks pass. TLS cannot tell the difference. That is why we protect keys, use short lifetimes, and need revocation. Which is the next slide.
+-->
+
+---
+clicks: 6
+routeAlias: b0-life
+---
+
+<div class="kicker">Basics 6 · Renewal, revocation, rotation</div>
+
+# Certificates are milk, not wine
+
+<CertLifecycle />
+
+<!--
+Certificates do not get better with age. They expire. On purpose.
+
+[click] A certificate is issued. It is valid from notBefore to notAfter.
+
+[click] Time passes. The certificate is in use.
+
+[click] The healthy path: renew early, at about two thirds of the life. Get a new certificate, ideally with a new key. Old and new overlap. The server switches, nobody notices. This overlap is your safety margin: if renewal fails, you still have time to fix it.
+
+[click] The unhealthy path: nobody renews. The end date passes. Every handshake fails. That is the outage from slide two.
+
+[click] Another path: the private key is stolen. We revoke the certificate: the CA publishes "do not trust this one any more", in a CRL or with OCSP. And we make a new key and a new certificate right now. But careful: only clients that check revocation notice. We will see that live later.
+
+[click] The modern answer: short lives and automation. Our edge certificates live ten minutes, our mesh certificates one hour. Renewal happens many times a day, so it is always tested. And a stolen key is useful only for a short time.
+
+Three words you will hear: renew means a new certificate. Rotate the key means a new key pair too. Rotate the CA means a new intermediate. We do that at the end of the talk.
+-->
+
+---
+layout: default
+class: navy
+routeAlias: keys
+---
+
+<div class="h-full flex flex-col justify-center relative">
+  <div class="cover-rings">
+    <span v-for="i in 4" :key="i" :style="{ animationDelay: `${i * 0.8}s` }" />
+  </div>
+  <div class="kicker">Part 0 · a closer look</div>
+  <h1 class="!text-5xl !leading-tight !mb-5">Which key does what?</h1>
+  <div class="basics-steps">
+    <span v-for="(t, i) in ['🔁 symmetric and asymmetric', '🤫 agree on a secret', '😈 the attacker in the middle', '📝 the request', '✍ how a CA signs', '🔎 how a client checks', '🗺 all keys in one picture', '🥷 a key is stolen']" :key="t"
+      v-motion :initial="{ opacity: 0, y: 14 }" :enter="{ opacity: 1, y: 0, transition: { delay: 300 + i * 130 } }">{{ t }}</span>
+  </div>
+  <div class="mt-10 text-sm muted">In a hurry? Skip to the cheat sheet: <span class="mono">/b0-words</span></div>
+</div>
+
+<!--
+You have seen the basics. Now we look inside, one key at a time.
+
+There are only two kinds of keys, and only a few jobs. At the end there is a short quiz.
+
+(Presenter: to skip this part, go to the slide alias "b0-words".)
+-->
+
+---
+clicks: 5
+routeAlias: k-symmetric
+---
+
+<div class="kicker">Keys 1 · Symmetric</div>
+
+# One shared key is fast, but how do you share it?
+
+<FlowStage flow="symmetric" />
+
+<!--
+[click] Symmetric means one key. Alice and Bob have the same key. It is very fast: six gigabytes per second on one core of this laptop.
+
+[click] Alice locks a message, Bob opens it with the same key. Eve sees only noise.
+
+[click] But how did Bob get the key? Alice had to send it. And Eve is on the same network.
+
+[click] Now Eve opens everything. This is called the key distribution problem.
+
+[click] Asymmetric keys solve it. Bob's public key can travel in the open. But private-key operations are slow: about two thousand per second with RSA. So we combine both: asymmetric to start, symmetric for the data. TLS does exactly this.
+-->
+
+---
+clicks: 6
+routeAlias: k-rsa
+---
+
+<div class="kicker">Keys 2 · Agree on a secret, the classic way</div>
+
+# Lock the session key with the server's public key
+
+<FlowStage flow="rsakx" />
+
+<!--
+This is the version you see in most courses. TLS 1.2 and older could do it like this.
+
+[click] The server sends its certificate. The server's public key is inside.
+
+[click] The browser invents a random key for this connection. To be exact, it is a value from which both sides compute the session keys.
+
+[click] It locks this key with the server's public key and sends it. Eve records the package.
+
+[click] Only the server's private key opens it. Now both sides have the same key.
+
+[click] And from here, everything is symmetric.
+
+[click] But one year later somebody steals the server's private key. Eve still has the recording. She opens the package, gets the session key, and reads everything. That is why TLS 1.3 removed this method.
+-->
+
+---
+clicks: 5
+routeAlias: k-ecdhe
+---
+
+<div class="kicker">Keys 3 · Agree on a secret, the TLS 1.3 way</div>
+
+# Both compute the same key, and nobody sends it
+
+<FlowStage flow="ecdhe" />
+
+<!--
+This is Diffie-Hellman. I use tiny numbers so that you can check them.
+
+[click] The browser picks a secret number: six. The server picks fifteen. New for every connection.
+
+[click] Each side computes a half and sends it. Five to the power of six, modulo twenty-three, is eight. The server's half is nineteen. Eve sees both.
+
+[click] Now each side takes its own secret and the other half. Both get two. The key was never on the wire.
+
+[click] The server signs the handshake with its private key. That is the only job of the server key in TLS 1.3: proving identity.
+
+[click] Then both delete their random numbers. If the server key is stolen later, the old recording stays closed. This is forward secrecy.
+-->
+
+---
+clicks: 5
+routeAlias: k-mitm
+---
+
+<div class="kicker">Keys 4 · Why we need certificates</div>
+
+# Encrypted, but to whom?
+
+<FlowStage flow="mitm" />
+
+<!--
+Now an active attacker: Mallory does not only listen. Mallory sits between the browser and the server.
+
+[click] Without certificates, Mallory makes two connections. One key with the browser, another key with the server.
+
+[click] Mallory opens each message, reads it, and locks it again. Both sides see encryption, and think all is fine.
+
+[click] Now with certificates. Mallory can show the real certificate, because it is public. But Mallory has no server private key and cannot sign the handshake. The browser stops.
+
+[click] So Mallory makes a certificate with the same name. Now the key fits, but no trusted CA signed it. The browser stops again.
+
+[click] One way is left: get a CA into the victim's trust store. Then every check passes. Company inspection proxies work like this. The trust store is as important as the private keys.
+-->
+
+---
+clicks: 5
+routeAlias: k-csr
+---
+
+<div class="kicker">Keys 5 · The certificate request</div>
+
+# The CA decides before it signs
+
+<FlowStage flow="csr" />
+
+<!--
+What does the CA check? Five requests.
+
+[click] The good one. The CSR has a name and a public key, and it is signed with the matching private key. This proves that the requester has the key. The CA also checks the name, then it signs.
+
+[click] Somebody changes the name on the way. The signature of the CSR no longer fits. This is the real message from openssl: self-signature verify failure.
+
+[click] A correct CSR for google dot com. The signature is fine, but it only proves the key. The CA must check the name too. The challenge fails.
+
+[click] A greedy request: I also want to be a CA. A CSR is only a wish. The CA's policy decides. The result says CA false.
+
+[click] And if the CA makes a mistake and signs google dot com? Our intermediates have name constraints. The client sees a perfect signature and still refuses. The error is from our lab.
+-->
+
+---
+clicks: 5
+routeAlias: k-sign
+---
+
+<div class="kicker">Keys 6 · How a CA signs</div>
+
+# Fingerprint first, then the private key
+
+<CaSigns />
+
+<!--
+What happens inside the CA? The values are from a real certificate of our lab.
+
+[click] The CA writes the contents. Name and public key come from the request. Dates and usage come from the CA's policy.
+
+[click] It computes a fingerprint, a hash. Always thirty-two bytes. No key is needed.
+
+[click] It signs the fingerprint with the CA private key. This is the only secret step. Note: nothing is encrypted. Everybody can read a certificate.
+
+[click] Contents plus signature: that is the certificate.
+
+[click] Change one letter of the name, and the fingerprint is completely different. The signature no longer fits.
+-->
+
+---
+clicks: 6
+routeAlias: k-verify
+---
+
+<div class="kicker">Keys 7 · How a client verifies</div>
+
+# The same fingerprint, and the CA's public key
+
+<CertVerify />
+
+<!--
+Now the other side. The browser gets the certificate.
+
+[click] It splits it: contents and signature.
+
+[click] It computes the fingerprint again, by itself.
+
+[click] Then one question: do the fingerprint, the signature and the CA's public key fit together? Yes. No call to the CA, this works offline.
+
+[click] Scenario: somebody changed one letter in the name. New fingerprint, the signature does not fit. Error seven.
+
+[click] Scenario: a fake CA with exactly the same name. Its key is different. Error twenty: the real issuer is not found. The name of the issuer proves nothing.
+
+[click] And why do we believe the CA's public key? Because the root signed the CA's certificate. Same check, one level up. The root signs itself, so there the mathematics ends. We trust it because somebody put it into the trust store.
+-->
+
+---
+clicks: 7
+routeAlias: k-map
+---
+
+<div class="kicker">Keys 8 · The whole picture</div>
+
+# Who holds which key?
+
+<FlowStage flow="keymap" />
+
+<!--
+Now we put all keys into one picture. Many course drawings show this, and it is confusing because all the keys appear together.
+
+[click] Pair one is the admin's SSH key. Only for login. It has nothing to do with certificates.
+
+[click] Pair two is the web server's key.
+
+[click] Pair three is the CA's key. The private half signs. The public half is already on the user's computer.
+
+[click] The server sends a request with its public key.
+
+[click] The CA signs it. That is the certificate.
+
+[click] The user connects, gets the certificate, and checks it with the CA's public key.
+
+[click] And finally both sides agree on one symmetric session key. Three pairs, one session key, each with one job.
+-->
+
+---
+clicks: 5
+routeAlias: k-theft
+---
+
+<div class="kicker">Keys 9 · A key is stolen</div>
+
+# How far does the damage go?
+
+<KeyTheft />
+
+<!--
+Which key was stolen? That makes a big difference.
+
+[click] A session key: one connection. It is gone in a moment anyway.
+
+[click] The server's private key: the thief can pretend to be this one name, until the certificate expires.
+
+[click] The admin's SSH key: the thief is on the server, and can take the server key as well. Replace every key on that machine.
+
+[click] The key of an intermediate CA: valid certificates for every name that this CA may sign. Here our name constraints help.
+
+[click] The root key: everything. You have to change the trust store on every client. That is why the root key is offline, and why we have intermediates.
+-->
+
+---
+clicks: 4
+routeAlias: k-files
+---
+
+<div class="kicker">Keys 10 · The files on disk</div>
+
+# Which file may I share?
+
+<div class="tbl-card mt-2">
+<table class="tbl">
+<thead><tr><th>File</th><th>The text inside begins with</th><th>What it is</th><th>Share it?</th></tr></thead>
+<tbody>
+<tr v-click="1"><td class="strong mono">server.key</td><td class="mono">BEGIN … PRIVATE KEY</td><td>🔑 the private key</td><td><span class="chip red">never</span></td></tr>
+<tr v-click="1"><td class="strong mono">server.csr</td><td class="mono">BEGIN CERTIFICATE REQUEST</td><td>name + 🔓 public key, for the CA</td><td><span class="chip green">yes</span></td></tr>
+<tr v-click="2"><td class="strong mono">server.crt</td><td class="mono">BEGIN CERTIFICATE</td><td>the signed certificate</td><td><span class="chip green">yes</span></td></tr>
+<tr v-click="2"><td class="strong mono">ca.crt</td><td class="mono">BEGIN CERTIFICATE</td><td>the CA's certificate, goes into trust stores</td><td><span class="chip green">yes, that is its job</span></td></tr>
+<tr v-click="3"><td class="strong mono">ca.key</td><td class="mono">BEGIN … PRIVATE KEY</td><td>🔑 the CA's private key</td><td><span class="chip red">never, never</span></td></tr>
+<tr v-click="3"><td class="strong mono">something.pem</td><td class="mono">look inside!</td><td>.pem is only a text format: a cert, a key, or both</td><td><span class="chip orange">it depends</span></td></tr>
+</tbody>
+</table>
+</div>
+
+<div v-click="4" class="mt-4">
+
+```bash
+openssl x509 -in server.crt -noout -subject -issuer -dates -ext subjectAltName   # read a certificate
+openssl req  -in server.csr -noout -text -verify                                 # read and check a request
+openssl verify -CAfile ca.crt server.crt                                         # did this CA sign it?
+```
+
+</div>
+
+<p v-click="4" class="remember !mt-3">In a kubeadm cluster these files are in <span class="mono">/etc/kubernetes/pki/</span>: <span class="mono">ca.crt</span>, <span class="mono">ca.key</span>, <span class="mono">apiserver.crt</span>, <span class="mono">apiserver.key</span> …</p>
+
+<!--
+In practice you do not see keys, you see files. Which ones may you share?
+
+[click] The key file: never. The request: yes, it holds only the public key.
+
+[click] The certificate: yes, every client gets it. The CA certificate: yes, clients need it in the trust store.
+
+[click] The CA's key: never. And a pem file can be anything. Look inside: the first line tells you.
+
+[click] Three commands you will use every week. Read a certificate, check a request, verify a certificate against a CA. And if you learn for the CKA exam: kubeadm keeps these files in etc kubernetes pki.
+-->
+
+---
+clicks: 6
+routeAlias: k-quiz
+---
+
+<div class="kicker">Keys · Quiz</div>
+
+# Which key do you use?
+
+<KeyQuiz />
+
+<!--
+Six questions. Answer before I click.
+
+[click] A secret for Bob: Bob's public key.
+
+[click] Prove that you wrote something: your own private key.
+
+[click] The CA signs: with the CA's private key.
+
+[click] The browser checks: with the CA's public key.
+
+[click] The server proves that the certificate is its own: the server's private key.
+
+[click] One gigabyte of data: the symmetric session key. If you got these six, you understand the rest of this talk.
+-->
+
+---
+clicks: 3
+routeAlias: b0-words
+---
+
+<div class="kicker">Basics · Cheat sheet</div>
+
+# Words you will hear today
+
+<div class="gloss">
+  <div v-click="1" class="g"><b>CA</b><span>signs certificates; vouches for names</span></div>
+  <div v-click="1" class="g"><b>Root CA</b><span>self-signed; lives in the trust store; kept offline</span></div>
+  <div v-click="1" class="g"><b>Intermediate CA</b><span>signed by the root; does the daily signing</span></div>
+  <div v-click="1" class="g"><b>Leaf</b><span>the end certificate: a server, a client, a pod</span></div>
+  <div v-click="2" class="g"><b>CSR</b><span>"please sign my public key for this name"</span></div>
+  <div v-click="2" class="g"><b>SAN</b><span>the names in a cert; clients check these, not the CN</span></div>
+  <div v-click="2" class="g"><b>Trust store / anchor</b><span>the roots (or CAs) a client believes</span></div>
+  <div v-click="2" class="g"><b>Chain</b><span>leaf → intermediate → root, one signature per step</span></div>
+  <div v-click="3" class="g mesh"><b>mTLS</b><span>both sides show a certificate</span></div>
+  <div v-click="3" class="g edge"><b>ACME</b><span>a protocol to prove a name and get a cert automatically</span></div>
+  <div v-click="3" class="g mesh"><b>SPIFFE ID</b><span>a workload's name: <span class="mono">spiffe://pki.lab/ns/app/sa/web</span></span></div>
+  <div v-click="3" class="g int"><b>CRL / OCSP</b><span>"these certs are revoked"; only if the client asks</span></div>
+</div>
+
+<!--
+One cheat sheet before we start the lab. You do not need to remember it. It is here to look back at.
+
+[click] The four kinds of certificates: the CA, the root at the top, intermediates in the middle, and leaves at the bottom.
+
+[click] The words around them: a CSR is the request. The SAN holds the names. A trust store, or trust anchor, is what a client believes. And a chain links a leaf to a root.
+
+[click] And four words for the rest of today: mutual TLS, ACME, SPIFFE IDs for workloads, and revocation lists.
+
+Now, the lab.
+-->
+
+---
+clicks: 7
+routeAlias: foundations
 ---
 
 <div class="kicker">The big picture</div>

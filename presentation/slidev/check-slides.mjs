@@ -1,6 +1,7 @@
 // Screenshot every slide at every click, and flag layout problems.
 // Usage: start the dev server (npx slidev --port 3031), then:
-//   node check-slides.mjs [baseUrl] [outDir] [--last]     --last = only the final click of each slide
+//   node check-slides.mjs [baseUrl] [outDir] [--last] [--slides=A-B]
+//   --last = only the final click of each slide; --slides=4-12 = only those slides (default: all)
 // Checks per screenshot: content taller/wider than the slide canvas, elements outside it,
 // console errors. Exit code 1 if any problem was found.
 import { chromium } from 'playwright-chromium'
@@ -9,6 +10,7 @@ import { mkdirSync } from 'node:fs'
 const base = process.argv[2] ?? 'http://localhost:3031'
 const out = process.argv[3] ?? 'build/shots'
 const lastOnly = process.argv.includes('--last')
+const range = process.argv.find(a => a.startsWith('--slides='))?.slice(9).split('-').map(Number)
 mkdirSync(out, { recursive: true })
 
 const browser = await chromium.launch()
@@ -23,7 +25,9 @@ const total = await page.evaluate(() => window.__slidev__?.nav?.total ?? 0)
 if (!total) { console.error('cannot read slide count (window.__slidev__)'); process.exit(2) }
 
 const problems = []
-for (let n = 1; n <= total; n++) {
+const first = range?.[0] ?? 1
+const last = Math.min(range?.[1] ?? range?.[0] ?? total, total)
+for (let n = first; n <= last; n++) {
   await page.goto(`${base}/${n}`, { waitUntil: 'networkidle' })
   await page.waitForTimeout(400)
   const clicks = await page.evaluate(() => window.__slidev__.nav.clicksTotal)
@@ -61,7 +65,7 @@ for (let n = 1; n <= total; n++) {
   }
 }
 await browser.close()
-console.log(`\n${total} slides checked, screenshots in ${out}`)
+console.log(`\n${last - first + 1} of ${total} slides checked (${first}-${last}), screenshots in ${out}`)
 for (const p of problems) console.log(`${p.file}\n  ${p.all.join('\n  ')}`)
 console.log(problems.length ? `${problems.length} screenshot(s) with problems` : 'no layout problems found')
 process.exit(problems.length ? 1 : 0)

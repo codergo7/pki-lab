@@ -262,3 +262,7 @@
 .gloss .g > span { display: block; font-size: 0.72rem; color: var(--muted); line-height: 1.4; }
 .gloss .g .mono { font-size: 0.56rem; color: var(--mesh); }
 .gloss .g.mesh { --c: var(--mesh); } .gloss .g.edge { --c: var(--edge); } .gloss .g.int { --c: var(--int); }
+/* ACME ports slide */
+.portrow { display: flex; gap: 0.7rem; align-items: flex-start; margin-top: 0.55rem; font-size: 0.8rem; color: var(--ink); line-height: 1.4; }
+.portrow .pn { flex: none; width: 3rem; text-align: center; font: 800 0.8rem 'JetBrains Mono', monospace; color: #fff; background: var(--navy); border-radius: 7px; padding: 0.15rem 0; }
+.portrow small { display: block; font-size: 0.68rem; color: var(--muted); }

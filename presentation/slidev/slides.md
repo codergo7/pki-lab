@@ -51,6 +51,21 @@ Everything you see today runs on my laptop. Every number on these slides comes f
 -->
 
 ---
+routeAlias: index
+title: Index
+section: 'Start'
+---
+
+<SlideIndex />
+
+<!--
+(Presenter: this is the map of the whole deck. Click any title to jump there. Type in the box to filter by any word on a slide or in its notes.
+On every slide, Ctrl+K or "/" opens the same search, and the alias "index" brings you back here.)
+
+Here is everything we will see today, in five parts. You do not need to remember it. If you want to go back to something later, this page and the search will find it.
+-->
+
+---
 clicks: 4
 ---
 
@@ -151,6 +166,7 @@ Here is the plan.
 layout: default
 class: navy
 routeAlias: basics
+section: '0 · Basics'
 ---
 
 <div class="h-full flex flex-col justify-center relative">
@@ -359,6 +375,7 @@ Three words you will hear: renew means a new certificate. Rotate the key means a
 layout: default
 class: navy
 routeAlias: keys
+section: '0 · Which key does what?'
 ---
 
 <div class="h-full flex flex-col justify-center relative">
@@ -726,6 +743,7 @@ Now, the lab.
 ---
 clicks: 7
 routeAlias: foundations
+section: '1 · Foundations'
 ---
 
 <div class="kicker">The big picture</div>
@@ -837,6 +855,7 @@ The root already exists, so the script keeps it. The key is encrypted at rest.
 
 ---
 clicks: 6
+section: '2 · Platform'
 ---
 
 <div class="kicker">Phase 2 · Kubernetes</div>
@@ -907,15 +926,81 @@ Now the edge. A virtual machine runs HAProxy. lego is the ACME client, step-ca i
 
 [click] step-ca answers with a challenge: put this token at this URL.
 
-[click] lego writes the token, and HAProxy serves it on port 80.
-
-[click] step-ca connects to the name itself and fetches the token. This proves control of the name. That is the whole idea of ACME.
+[click] lego serves the token, and step-ca connects to the name itself, on port 80, to fetch it. HAProxy passes that request to lego. This proves control of the name. That is the whole idea of ACME. The next slide shows the ports.
 
 [click] lego sends the CSR. The private key never leaves the VM.
 
 [click] step-ca returns a certificate. It lives for ten minutes.
 
-[click] And a systemd timer renews it at half its life, and swaps it into HAProxy through the runtime API. No reload, no dropped request.
+[click] The deploy hook puts the new certificate into HAProxy through the runtime API. No reload, no dropped request.
+
+[click] And a systemd timer does all of this again at about half the life, every few minutes.
+-->
+
+---
+clicks: 5
+routeAlias: acme-ports
+---
+
+<div class="kicker">Phase 3 · Ports and networking</div>
+
+# Who connects to whom, on which port?
+
+<AcmePorts />
+
+<!--
+The same ACME order, but now we look at the network.
+
+[click] First, lego on the VM talks to the ACME API. That is normal HTTPS, from the VM out to step-ca on port 9000. This port is our choice. Let's Encrypt uses 443.
+
+[click] For the challenge, step-ca does not ask lego where to connect. It asks DNS: where is app dot pki dot lab? It checks the name, not the client.
+
+[click] Then step-ca connects to that address on TCP port 80. Plain HTTP. Port 80 is written into the ACME standard: "MUST be sent to TCP port 80". There is no setting for it, not in step-ca and not at Let's Encrypt.
+
+[click] On the VM, HAProxy owns port 80. It sends only the challenge path to lego, which listens on 127.0.0.1, port 8888. Everything else on port 80 is redirected to HTTPS.
+
+[click] What can go wrong? If a firewall or NAT blocks port 80, the challenge fails and you get no certificate. And port 8888 is only on loopback: from outside the VM, nobody can reach it. The CA never tries it anyway.
+-->
+
+---
+clicks: 3
+routeAlias: acme-ports-rules
+---
+
+<div class="kicker">Phase 3 · Ports and networking</div>
+
+# Is port 80 hard-coded? Yes for the CA, no for you
+
+<div class="grid grid-cols-2 gap-4 mt-3">
+  <div v-click="1" class="card !p-4" style="border-top: 5px solid var(--red)">
+    <h3>🔒 Fixed by the standard</h3>
+    <div class="portrow"><span class="pn">80</span><div><b>http-01</b>: the CA connects to TCP 80, plain HTTP <small>RFC 8555 §8.3: "MUST be sent to TCP port 80"</small></div></div>
+    <div class="portrow"><span class="pn">443</span><div><b>tls-alpn-01</b>: the CA connects to TCP 443 <small>RFC 8737: "MUST use TCP port 443"</small></div></div>
+    <div class="portrow"><span class="pn">—</span><div><b>dns-01</b>: no inbound port. The CA reads a TXT record <span class="mono">_acme-challenge.&lt;name&gt;</span></div></div>
+    <div class="portrow"><span class="pn">↪</span><div><b>redirects</b>: the CA should follow them <small>Let's Encrypt: max 10, only to ports 80 or 443</small></div></div>
+  </div>
+  <div v-click="2" class="card !p-4" style="border-top: 5px solid var(--green)">
+    <h3>🛠 Your choice</h3>
+    <div class="portrow"><span class="pn">9000</span><div><b>ACME API</b>: any URL and port <small>step-ca <span class="mono">"address": ":9000"</span> · Let's Encrypt 443</small></div></div>
+    <div class="portrow"><span class="pn">8888</span><div><b>where the client listens</b> <small>lego default <span class="mono">--http.address ":80"</span> · ours <span class="mono">127.0.0.1:8888</span></small></div></div>
+    <div class="portrow"><span class="pn">⇄</span><div><b>how port 80 reaches it</b> <small>a proxy (ours: HAProxy), a webroot folder, NAT / port forwarding</small></div></div>
+    <div class="portrow"><span class="pn">?</span><div><b>open port 80 at all?</b> <small>no inbound access possible → use dns-01</small></div></div>
+  </div>
+</div>
+
+<div v-click="3" class="card !p-3 mt-4 flex gap-4 items-center" style="background: var(--navy); color: #e8ecf5">
+  <span class="text-2xl">💡</span>
+  <div class="text-sm"><b style="color:#ffd479">"Does ACME open port 80?"</b> No. The CA opens nothing on your side: it <b>connects to</b> port 80. Your ACME client may listen there (lego does, by default), or something already on port 80 forwards the challenge to it. Our HAProxy redirects all other port-80 traffic to HTTPS, so port 80 serves no content.</div>
+</div>
+
+<!--
+So: is port 80 hard-coded? Yes, for the side that checks.
+
+[click] The ACME standard fixes the port. For http-01, the CA connects to port 80. For tls-alpn-01, to port 443. dns-01 needs no inbound port at all: the CA reads a TXT record. And the CA may follow redirects; Let's Encrypt only to port 80 or 443. That is why you cannot run the challenge on port 8080: a client could then prove a name with any port it controls on that machine.
+
+[click] Everything else is your choice. The ACME API can be on any URL and port: ours is 9000. lego listens on port 80 by default, but you can move it: we use 127.0.0.1, port 8888. And something must bring port 80 to it: a proxy, a web root folder, or port forwarding. If you cannot open port 80 at all, use dns-01.
+
+[click] So the short answer: ACME does not open port 80. The CA connects to it. Your client listens, or your load balancer forwards. In our lab, port 80 only answers challenges and redirects to HTTPS.
 -->
 
 ---
@@ -1002,6 +1087,7 @@ A Certificate becomes a CertificateRequest, and then a Secret with three keys.
 
 ---
 clicks: 6
+section: '3 · Mesh & flows'
 ---
 
 <div class="kicker">Phase 5 · The mesh</div>
@@ -1158,6 +1244,7 @@ Re-encrypt: the laptop sees the edge certificate; the load balancer presents its
 
 ---
 clicks: 5
+section: '4 · Operations'
 ---
 
 <div class="kicker">Phase 7 · Rotation</div>
@@ -1374,6 +1461,7 @@ Thank you. I am happy to take questions. I also have backup slides for details: 
 
 ---
 routeAlias: backup-index
+section: 'Backup'
 ---
 
 <div class="kicker">Backup</div>

@@ -7,8 +7,13 @@ set -uo pipefail
 cd "$(dirname "$0")/../presentation/slidev"
 PORT="${PORT:-3031}"
 OUT="$(cd ../.. && pwd)/build/slides-shots"
+if curl -s -o /dev/null "http://localhost:$PORT/"; then
+  # Slidev would quietly move to the next port, and the check would test whatever already runs here.
+  echo "port $PORT is busy (another Slidev?). Try: PORT=3039 make slides-check" >&2
+  exit 2
+fi
 rm -rf "$OUT"; mkdir -p "$OUT"
-npx slidev --port "$PORT" >/dev/null 2>&1 &
+./node_modules/.bin/slidev --port "$PORT" >/dev/null 2>&1 &   # not npx: its child would outlive the trap
 SERVER=$!
 trap 'kill $SERVER 2>/dev/null' EXIT
 for _ in $(seq 1 60); do curl -s -o /dev/null "http://localhost:$PORT/1" && break; sleep 1; done
